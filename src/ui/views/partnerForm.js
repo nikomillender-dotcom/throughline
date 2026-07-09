@@ -6,7 +6,7 @@ import { startingPointDays, suggestedNextDate, rhythmPhrase } from "../../store/
 import { deriveNextActionText } from "../../store/actionText.js";
 import { looksLikeStudentPII } from "../../store/piiGuard.js";
 import { emptyContactDraft } from "../../store/validators.js";
-import { ValidationError } from "../../store/localStorageDataStore.js";
+import { ValidationError } from "../../store/validators.js";
 
 export async function mount(main, ctx, params) {
   const raw = params[0] || "new";

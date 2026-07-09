@@ -2,6 +2,17 @@
 // Used by the adapter on every save AND on every import record. Never accept
 // an unknown enum value; route it to needsFix instead (INV-7).
 
+// ValidationError lives here (not in the adapter) so UI code can catch it
+// without importing the concrete LocalStorageDataStore. When the HTTP adapter
+// lands, it throws the same class from the same shared module.
+export class ValidationError extends Error {
+  constructor(problems) {
+    super(problems.join("; "));
+    this.name = "ValidationError";
+    this.problems = problems;
+  }
+}
+
 export const PRONGS = ["community", "school", "employer"];
 export const STAGES = ["new", "warming", "established", "dormant"];
 export const ASSIGNEES = ["niko", "lokeya"];

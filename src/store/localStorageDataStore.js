@@ -33,6 +33,7 @@ import { newId } from "./uuid.js";
 import { todayStr } from "./dateUtil.js";
 import { quarterKeyFor } from "./quarterUtil.js";
 import {
+  ValidationError,
   validateContact,
   validateActivity,
   defaultSettings,
@@ -89,13 +90,9 @@ function activityLabel(a) {
   return a.title;
 }
 
-export class ValidationError extends Error {
-  constructor(problems) {
-    super(problems.join("; "));
-    this.name = "ValidationError";
-    this.problems = problems;
-  }
-}
+// Re-export so callers that already import from here are not broken (HttpDataStore
+// will import from validators.js directly).
+export { ValidationError };
 
 export class LocalStorageDataStore {
   constructor() {
