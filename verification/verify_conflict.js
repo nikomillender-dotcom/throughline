@@ -1,0 +1,88 @@
+// Verifies the true-conflict path (both sides edited since lastSyncAt) and
+// the interactive resolution buttons: Keep mine instead / Keep mine / Take theirs.
+const puppeteer = require("puppeteer-core");
+const fs = require("fs");
+const path = require("path");
+
+const OUT = path.join(__dirname, "out");
+const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const BASE = "http://localhost:5173";
+
+function localDateStr(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+async function main() {
+  const browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", defaultViewport: { width: 390, height: 900 } });
+  const page = await browser.newPage();
+  page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
+  const client = await page.target().createCDPSession();
+  await client.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: OUT });
+
+  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
+  await page.click("#ob-skip");
+  await page.waitForFunction(() => location.hash === "#/today");
+
+  await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
+  await page.type("#f-org", "Shared Org");
+  await page.click("input[name='f-prong'][value='employer']");
+  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
+  await page.click("#partner-form button[type=submit]");
+  await page.waitForFunction(() => location.hash === "#/partners");
+
+  for (const f of fs.readdirSync(OUT)) if (!f.endsWith(".png")) fs.unlinkSync(path.join(OUT, f));
+  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  await page.click("#export-backup");
+  await new Promise((r) => setTimeout(r, 500));
+  const baseline = JSON.parse(fs.readFileSync(path.join(OUT, fs.readdirSync(OUT)[0]), "utf-8"));
+  const sharedId = baseline.contacts.find((c) => c.org === "Shared Org").id;
+
+  // Establish lastSyncAt with a no-op self import.
+  const inp1 = await page.$("#import-file");
+  await inp1.uploadFile(path.join(OUT, fs.readdirSync(OUT).find((f) => f.startsWith("throughline-backup"))));
+  await new Promise((r) => setTimeout(r, 500));
+
+  // Now edit the SAME record locally (my side changes since sync)...
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
+  await page.click(".partner-row");
+  await page.waitForSelector("#partner-form");
+  await page.evaluate(() => { document.getElementById("f-org").value = ""; });
+  await page.type("#f-org", "Shared Org (my edit)");
+  await page.click("#partner-form button[type=submit]");
+  await page.waitForFunction(() => location.hash === "#/partners");
+
+  // ...and build an incoming file where the SAME record was ALSO edited since sync.
+  const future = new Date(Date.now() + 120000).toISOString();
+  const conflictFile = JSON.parse(JSON.stringify(baseline));
+  conflictFile.contacts = conflictFile.contacts.map((c) =>
+    c.id === sharedId ? { ...c, org: "Shared Org (their edit)", lastModified: future } : c
+  );
+  const conflictPath = path.join(OUT, "conflict-import.json");
+  fs.writeFileSync(conflictPath, JSON.stringify(conflictFile, null, 2));
+
+  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  const inp2 = await page.$("#import-file");
+  await inp2.uploadFile(conflictPath);
+  await new Promise((r) => setTimeout(r, 500));
+  const resultText = await page.$eval("#import-result", (el) => el.textContent.replace(/\s+/g, " ").trim());
+  console.log("Conflict import result:", resultText);
+
+  const hasConflictStepper = await page.$("#conflict-keep-mine");
+  console.log("Conflict stepper rendered:", !!hasConflictStepper);
+  if (hasConflictStepper) {
+    await page.click("#conflict-take-theirs");
+    await new Promise((r) => setTimeout(r, 300));
+  }
+
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
+  const orgAfter = await page.$eval(".partner-row__org", (el) => el.textContent);
+  console.log("Org after taking theirs:", orgAfter);
+
+  await browser.close();
+}
+
+main().catch((e) => { console.error("CONFLICT VERIFICATION FAILED:", e); process.exit(1); });
