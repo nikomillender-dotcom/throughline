@@ -1,0 +1,13 @@
+{
+  "name": "throughline",
+  "version": "1.0.0",
+  "description": "Throughline v1-core demo: a phone-first PWA follow-through tool. Zero runtime dependencies (vanilla ES modules); server.js is a dev-only static file server.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "Lysithea (Coding Wing, Front-End)",
+  "license": "UNLICENSED",
+  "type": "commonjs"
+}
