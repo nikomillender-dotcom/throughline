@@ -1,0 +1,155 @@
+// Edelgard's integration test: 320px viewport and 200% zoom reflow (SC 1.4.10)
+// plus unscripted flows: INV-6 promise override, PII guard, wipe.
+const puppeteer = require("puppeteer-core");
+const fs = require("fs");
+const path = require("path");
+
+const OUT = path.join(__dirname, "out");
+fs.mkdirSync(OUT, { recursive: true });
+const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
+const BASE = "http://localhost:5173";
+
+function localDateStr(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+async function shot(page, name) {
+  await page.screenshot({ path: path.join(OUT, name), fullPage: true });
+}
+
+async function main() {
+  const errors = [];
+
+  // ===== TEST 1: 320px viewport (SC 1.4.10 minimum) =====
+  const browser = await puppeteer.launch({
+    executablePath: CHROME,
+    headless: "new",
+    defaultViewport: { width: 320, height: 568 },
+  });
+  const page = await browser.newPage();
+  page.on("console", (msg) => { if (msg.type() === "error") errors.push(msg.text()); });
+  page.on("pageerror", (err) => errors.push("pageerror: " + err.message));
+
+  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
+  await page.waitForSelector("#app-root:not([style*='display: none'])", { timeout: 5000 });
+  await shot(page, "320-01-onboarding.png");
+  await page.click("#ob-skip");
+  await page.waitForFunction(() => location.hash === "#/today");
+  await shot(page, "320-02-today-empty.png");
+
+  await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
+  await shot(page, "320-03-partner-form.png");
+
+  const hasHScroll1 = await page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+  });
+  console.log("320px viewport on partner form: horizontal overflow?", hasHScroll1);
+
+  await page.type("#f-org", "Test Org 320");
+  await page.waitForSelector("input[name='f-prong'][value='community']");
+  await page.evaluate(() => document.querySelector("input[name='f-prong'][value='community']").click());
+  await page.waitForSelector("#f-next-date");
+  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
+  await page.click("#partner-form button[type=submit]");
+  await page.waitForFunction(() => location.hash === "#/partners");
+  await shot(page, "320-04-partners.png");
+
+  await page.goto(BASE + "/index.html#/capture", { waitUntil: "networkidle0" });
+  await shot(page, "320-05-quick-capture.png");
+
+  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  await shot(page, "320-06-more.png");
+
+  await page.goto(BASE + "/index.html#/log", { waitUntil: "networkidle0" });
+  await shot(page, "320-07-log.png");
+
+  await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
+  await shot(page, "320-08-today-triage.png");
+
+  const hasHScroll2 = await page.evaluate(() => {
+    return document.documentElement.scrollWidth > document.documentElement.clientWidth;
+  });
+  console.log("320px viewport on Today: horizontal overflow?", hasHScroll2);
+  await browser.close();
+
+  // ===== TEST 2: Unscripted flows =====
+  const browser2 = await puppeteer.launch({
+    executablePath: CHROME,
+    headless: "new",
+    defaultViewport: { width: 390, height: 900 },
+  });
+  const page2 = await browser2.newPage();
+  page2.on("pageerror", (e) => errors.push("pageerror: " + e.message));
+
+  await page2.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
+  await page2.click("#ob-skip");
+  await page2.waitForFunction(() => location.hash === "#/today");
+
+  // INV-6: create a partner with promiseDueDate, triage it, verify promise wins
+  await page2.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
+  await page2.waitForSelector("#partner-form");
+  await page2.type("#f-org", "Promise Test Corp");
+  await page2.type("#f-contact-name", "Alex");
+  await page2.type("#f-email", "alex@example.org");
+  await page2.click("input[name='f-prong'][value='employer']");
+  const promiseDate = new Date();
+  promiseDate.setDate(promiseDate.getDate() + 5);
+  const promiseDateStr = localDateStr(promiseDate);
+  await page2.evaluate((v) => { document.getElementById("f-promise-date").value = v; }, promiseDateStr);
+  await page2.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
+  await page2.type("#f-promise", "Send partnership materials");
+  await page2.click("#partner-form button[type=submit]");
+  await page2.waitForFunction(() => location.hash === "#/partners");
+  console.log("INV-6 test partner created with promiseDueDate:", promiseDateStr);
+
+  await page2.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
+  await page2.waitForSelector(".triage-queue li");
+  await page2.click(".triage-queue li button[data-act='do-now']");
+  await page2.waitForSelector("#confirm-log");
+  await page2.click("#confirm-log");
+  await new Promise((r) => setTimeout(r, 500));
+
+  const liveRegion = await page2.$eval("#live-region", (el) => el.textContent);
+  console.log("After triage Log with promise: live region says:", liveRegion);
+
+  await page2.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
+  await page2.click(".partner-row");
+  await page2.waitForSelector("#partner-form");
+  const nextDate = await page2.$eval("#f-next-date", (el) => el.value);
+  console.log("Next follow-up date after triage:", nextDate, "expected (promise):", promiseDateStr);
+  console.log("INV-6 enforced correctly?", nextDate === promiseDateStr);
+
+  const stage = await page2.$eval("#f-stage", (el) => el.value);
+  console.log("Stage after triage:", stage, "(expected: warming)");
+
+  // PII guard test
+  await page2.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
+  await page2.waitForSelector("#partner-form");
+  await page2.type("#f-promise", "Jamie Robinson is a student who needs help");
+  await page2.click("#f-org"); // blur the promise field
+  await new Promise((r) => setTimeout(r, 200));
+  const piiWarning = await page2.$eval("#promise-warning", (el) => ({ hidden: el.hidden, text: el.textContent }));
+  console.log("PII guard triggered:", piiWarning);
+
+  // Wipe flow
+  await page2.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  await page2.click("#clear-all-btn");
+  await page2.waitForSelector("#clear-dialog[open]");
+  const eraseDisabled = await page2.$eval("#erase-confirm-btn", (el) => el.disabled);
+  console.log("Erase button disabled before typing ERASE:", eraseDisabled);
+  await page2.type("#erase-confirm-input", "ERASE");
+  const eraseEnabled = await page2.$eval("#erase-confirm-btn", (el) => el.disabled);
+  console.log("Erase button disabled after typing ERASE:", eraseEnabled);
+  await page2.click("#erase-confirm-btn");
+  await new Promise((r) => setTimeout(r, 300));
+  console.log("Wipe completed, navigated to:", await page2.evaluate(() => location.hash));
+
+  console.log("\n=== Console errors:", errors.length, errors);
+  await browser2.close();
+}
+
+main().catch((e) => { console.error("REFLOW/UNSCRIPTED VERIFICATION FAILED:", e); process.exit(1); });
