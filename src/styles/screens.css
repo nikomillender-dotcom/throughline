@@ -1,0 +1,156 @@
+/* ---- Today: the ONE hero focal point (section 3.1 / 5.2) ---- */
+.hero-due {
+  font-family: var(--font-serif);
+  font-size: clamp(2rem, 6vw, 2.5rem);
+  font-weight: 700;
+  margin: var(--sp-2) 0 var(--sp-4) 0;
+  color: var(--ink);
+}
+.greeting {
+  color: var(--muted);
+  margin-bottom: var(--sp-1);
+}
+
+.nudge-card {
+  background: #FBF3E7;
+  border: 1px solid #EFD9B8;
+  border-radius: var(--radius-card);
+  padding: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.nudge-card p { margin: 0; }
+
+.triage-queue {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.snooze-panel, .drop-panel {
+  border-top: 1px dashed var(--hairline);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+}
+
+.confirm-panel {
+  border-top: 1px dashed var(--hairline);
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+}
+.confirm-panel p { font-weight: 600; margin-bottom: var(--sp-2); }
+
+.coming-up {
+  margin-top: var(--sp-6);
+}
+.coming-up h2 { color: var(--muted); font-size: 1rem; }
+
+/* ---- Partners list ---- */
+.filter-row {
+  display: flex;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+  margin-bottom: var(--sp-3);
+}
+.partner-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.partner-row {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: var(--sp-3) var(--sp-4);
+  margin-bottom: var(--sp-2);
+  cursor: pointer;
+}
+.partner-row--archived {
+  opacity: 0.65;
+}
+.partner-row__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+.partner-row__org {
+  font-family: var(--font-serif);
+  font-weight: 700;
+}
+.partner-row__meta {
+  display: flex;
+  gap: var(--sp-2);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: var(--sp-1);
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+
+/* ---- Quick capture ---- */
+.qc-preview {
+  background: #E4EEEC;
+  border-radius: var(--radius-control);
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--primary-dark);
+  font-weight: 600;
+  margin-bottom: var(--sp-4);
+}
+
+/* ---- Log ---- */
+.log-row {
+  border-bottom: 1px solid var(--hairline);
+  padding: var(--sp-3) 0;
+}
+.log-row__title { font-weight: 700; }
+.log-row__meta { color: var(--muted); font-size: 0.9rem; margin-top: 2px; display: flex; gap: var(--sp-2); flex-wrap: wrap; align-items: center; }
+
+/* ---- More ---- */
+.more-section {
+  margin-bottom: var(--sp-6);
+}
+.more-section h2 { font-size: 1.1rem; }
+
+/* ---- Onboarding ---- */
+.onboard-card {
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  padding: var(--sp-6) var(--sp-4);
+}
+.onboard-dots {
+  display: flex;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-6);
+}
+.onboard-dots span {
+  width: 8px; height: 8px; border-radius: 50%; background: var(--hairline);
+}
+.onboard-dots span.active { background: var(--primary); }
+
+/* ---- Import merge review ---- */
+.merge-section { margin-bottom: var(--sp-6); }
+.merge-record {
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  padding: var(--sp-3);
+  margin-bottom: var(--sp-2);
+}
+.merge-record__label { font-weight: 700; margin-bottom: var(--sp-2); }
+.diff-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.diff-table th, .diff-table td { text-align: left; padding: 3px var(--sp-2); vertical-align: top; }
+.diff-table th { color: var(--muted); font-weight: 600; width: 30%; }
+.stepper-count { color: var(--muted); font-size: 0.9rem; margin-bottom: var(--sp-2); }
+
+@media (max-width: 380px) {
+  .hero-due { font-size: 1.9rem; }
+}

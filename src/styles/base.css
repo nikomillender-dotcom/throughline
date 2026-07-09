@@ -1,0 +1,141 @@
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+
+html {
+  font-size: 16px; /* never below 16px body, avoids mobile auto-zoom (section 3.3) */
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+h1, h2, h3 {
+  font-family: var(--font-serif);
+  line-height: 1.2;
+  margin: 0 0 var(--sp-2) 0;
+  font-weight: 700;
+}
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.25rem; }
+
+p { margin: 0 0 var(--sp-3) 0; }
+
+.meta { font-size: 0.875rem; color: var(--muted); }
+
+a { color: var(--primary); }
+
+/* Skip link */
+.skip-link {
+  position: absolute;
+  left: -999px;
+  top: 0;
+  background: var(--primary);
+  color: #fff;
+  padding: var(--sp-2) var(--sp-4);
+  z-index: 100;
+  border-radius: 0 0 var(--radius-control) 0;
+}
+.skip-link:focus {
+  left: 0;
+}
+
+/* Visible focus indicator everywhere (SC 2.4.7 / 2.4.13) */
+:focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+button, a, input, select, textarea {
+  font-family: inherit;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.app-shell {
+  max-width: 720px;
+  margin: 0 auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-left: max(var(--sp-4), var(--safe-left));
+  padding-right: max(var(--sp-4), var(--safe-right));
+}
+
+.app-header {
+  padding-top: max(var(--sp-3), var(--safe-top));
+  padding-bottom: var(--sp-2);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  position: sticky;
+  top: 0;
+  background: var(--paper);
+  z-index: 10;
+  border-bottom: 1px solid transparent;
+}
+
+.wordmark {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.15rem;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  text-decoration: none;
+}
+.wordmark__mark { color: var(--primary); }
+
+main#app-main {
+  flex: 1 1 auto;
+  padding-top: var(--sp-3);
+  /* Clear the fixed bottom tab bar generously (SC 2.4.11: content and focus
+     must never be obscured by the sticky header or tab bar). Measured tab
+     bar height varies a little with font metrics, so this pads well past it
+     rather than tuning to a brittle exact pixel value. */
+  padding-bottom: calc(112px + var(--safe-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
+}
+
+@media (min-width: 860px) {
+  .app-shell { padding-left: var(--sp-6); padding-right: var(--sp-6); }
+  .tabbar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 220px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: var(--sp-2);
+    padding: var(--sp-6) var(--sp-3);
+    border-top: none;
+    border-right: 1px solid var(--hairline);
+  }
+  .app-shell { margin-left: 220px; max-width: 720px; }
+  .tab { flex-direction: row; justify-content: flex-start; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); }
+  main#app-main { padding-bottom: var(--sp-8); }
+}

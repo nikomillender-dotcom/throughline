@@ -1,0 +1,46 @@
+/* Design tokens (frontend-spec.md section 3.2 to 3.4). Warm field notebook,
+   not a CRM dashboard. Every color pairs with an icon and a text label where
+   it carries meaning (SC 1.4.1); these tokens are the palette, not the rule. */
+:root {
+  /* Color */
+  --ink: #1F2422;
+  --paper: #FBF8F3;
+  --surface: #FFFFFF;
+  --hairline: #EAE3D8;
+  --muted: #5C635F;
+  --primary: #0F5C56;
+  --primary-dark: #0B4A45;
+  --warm-accent: #A34D1F;
+  --warm-accent-fill: #C4622D;
+  --overdue: #B3261E;
+  --success: #2E6B3E;
+
+  --prong-community: #B67A00;
+  --prong-school: #1D6A8C;
+  --prong-employer: #6A4C93;
+
+  /* Type */
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  /* Space, 4px grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-12: 48px;
+
+  /* Shape */
+  --radius-card: 12px;
+  --radius-control: 8px;
+  --radius-pill: 999px;
+  --shadow-card: 0 1px 2px rgba(31, 36, 34, 0.06);
+
+  /* Safe areas */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}

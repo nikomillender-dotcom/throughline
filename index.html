@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Throughline</title>
+<meta name="description" content="The next single thing, every time.">
+
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#0F5C56">
+
+<!-- iOS-specific (Safari ignores the manifest for icon/name, section 2.2) -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Throughline">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon-180.png">
+<link rel="icon" href="./icons/icon-192.png" type="image/png">
+
+<style>
+  /* Inline critical-path only: everything else lives in src/styles so the
+     service worker precache list stays the single source of truth. */
+  html, body { background: #FBF8F3; }
+</style>
+<link rel="stylesheet" href="./src/styles/tokens.css">
+<link rel="stylesheet" href="./src/styles/base.css">
+<link rel="stylesheet" href="./src/styles/components.css">
+<link rel="stylesheet" href="./src/styles/screens.css">
+</head>
+<body>
+
+<div id="boot-state" class="boot-state" role="status" aria-live="polite">Throughline is opening…</div>
+
+<div id="app-root" style="display:none">
+  <a class="skip-link" href="#app-main">Skip to main content</a>
+
+  <div class="app-shell">
+    <div id="app-header-wrap">
+      <header class="app-header">
+        <a class="wordmark" href="#/today">
+          <svg class="wordmark__mark" width="26" height="14" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <circle cx="3" cy="7" r="2.2"/><circle cx="13" cy="7" r="2.2"/><circle cx="23" cy="7" r="2.2"/>
+            <path d="M5 7h6M15 7h6"/>
+          </svg>
+          Throughline
+        </a>
+        <span id="backup-chip" class="chip chip--muted">Last backup: never</span>
+      </header>
+      <div id="live-region" class="visually-hidden" aria-live="polite" role="status"></div>
+    </div>
+
+    <main id="app-main" tabindex="-1"></main>
+  </div>
+
+  <div id="nav-wrap"></div>
+</div>
+
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>
