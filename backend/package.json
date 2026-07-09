@@ -1,0 +1,24 @@
+{
+  "name": "throughline-backend",
+  "version": "1.0.0",
+  "description": "Throughline backend: persistence, sync, and notifications. Built by Hubert (Back-End Specialist, Coding Wing) from backend-spec.md. Standalone service, tested with curl and fixtures; no front end required.",
+  "main": "src/server.js",
+  "type": "module",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node scripts/seed.js",
+    "generate-key": "node scripts/generate-key.js",
+    "stage-migration": "node scripts/stage-migration.js",
+    "test": "node --test test/*.test.js",
+    "curl-suite": "node scripts/curl-suite.js"
+  },
+  "keywords": [],
+  "author": "Hubert (Coding Wing, Back-End)",
+  "license": "UNLICENSED",
+  "dependencies": {
+    "argon2": "^0.41.1"
+  }
+}
