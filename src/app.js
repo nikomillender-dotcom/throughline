@@ -3,8 +3,24 @@
 // never touches localStorage/JSON/fetch itself (frontend-spec.md section 0
 // and section 9, the write gate).
 //
-// To swap in Edelgard's future HTTP adapter: change ONE import below.
+// MODE SWITCH (integration-overview.md section 5):
+// The default is LOCAL mode (LocalStorageDataStore). Niko's static PWA
+// deploy to a phone has no backend and must remain byte-equivalent in
+// behavior to what he accepted. To activate HTTP mode, set the global
+// window.__THROUGHLINE_CONFIG__ BEFORE this module loads:
+//
+//   <script>
+//     window.__THROUGHLINE_CONFIG__ = {
+//       mode: "http",
+//       apiBase: "http://localhost:4790"
+//     };
+//   </script>
+//
+// See src/store/config.js for the full config reference.
+
+import { STORE_MODE, API_BASE } from "./store/config.js";
 import { LocalStorageDataStore } from "./store/localStorageDataStore.js";
+import { HttpDataStore } from "./store/httpDataStore.js";
 import { mountAnnouncer, announce } from "./ui/components/announcer.js";
 import { renderNav } from "./ui/components/nav.js";
 import { APP_NAME } from "./ui/constants.js";
@@ -18,7 +34,11 @@ import * as logView from "./ui/views/log.js";
 import * as moreView from "./ui/views/more.js";
 import * as onboardingView from "./ui/views/onboarding.js";
 
-const store = new LocalStorageDataStore();
+// Construct the adapter based on the mode config
+const store =
+  STORE_MODE === "http"
+    ? new HttpDataStore(API_BASE)
+    : new LocalStorageDataStore();
 
 const ctx = {
   store,
@@ -45,6 +65,7 @@ const ctx = {
       window.navigator.standalone === true
     );
   },
+  storeMode: STORE_MODE,
 };
 
 const routes = {
@@ -135,8 +156,62 @@ async function refreshSettingsAndChip() {
   updateBackupChip();
 }
 
-async function boot() {
-  const boot = document.getElementById("boot-state");
+// ---- Login UI (HTTP mode only) ----
+
+function showLoginForm(bootEl) {
+  bootEl.innerHTML = "";
+  bootEl.setAttribute("role", "form");
+  bootEl.setAttribute("aria-label", "Log in to Throughline");
+  bootEl.className = "login-form-wrap";
+  bootEl.innerHTML = `
+    <div class="login-form">
+      <h1>Throughline</h1>
+      <p>Log in to get started.</p>
+      <div class="field">
+        <label for="login-email">Email</label>
+        <input type="email" id="login-email" autocomplete="email" required>
+      </div>
+      <div class="field">
+        <label for="login-password">Password</label>
+        <input type="password" id="login-password" autocomplete="current-password" required>
+      </div>
+      <div id="login-error" class="field__error" role="alert"></div>
+      <button class="btn btn--primary" id="login-submit" type="button">Log in</button>
+    </div>
+  `;
+
+  const emailInput = bootEl.querySelector("#login-email");
+  const passwordInput = bootEl.querySelector("#login-password");
+  const submitBtn = bootEl.querySelector("#login-submit");
+  const errorEl = bootEl.querySelector("#login-error");
+
+  async function doLogin() {
+    errorEl.textContent = "";
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Logging in...";
+    try {
+      await store.login(emailInput.value.trim(), passwordInput.value);
+      // Login succeeded; proceed to bootstrap
+      bootEl.innerHTML = '<p role="status" aria-live="polite">Throughline is opening...</p>';
+      bootEl.className = "boot-state";
+      bootEl.removeAttribute("aria-label");
+      await continueBootAfterAuth(bootEl);
+    } catch (err) {
+      errorEl.textContent = err.message || "Could not log in. Check your email and password.";
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Log in";
+      emailInput.focus();
+    }
+  }
+
+  submitBtn.addEventListener("click", doLogin);
+  bootEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") doLogin();
+  });
+  emailInput.focus();
+}
+
+async function continueBootAfterAuth(bootEl) {
   await store.init();
 
   if (store.hydrateNotice) {
@@ -149,7 +224,7 @@ async function boot() {
 
   ctx.settings = await store.getSettings();
 
-  boot.remove();
+  bootEl.remove();
   document.getElementById("app-root").style.display = "";
 
   mountAnnouncer(document.getElementById("live-region"));
@@ -161,13 +236,61 @@ async function boot() {
   store.subscribe((event) => {
     refreshSettingsAndChip();
     if (ctx.suppressAutoRefresh) return;
-    // Cross-tab or bulk change (import/undo/wipe): re-render the current
-    // screen from the store so it never shows stale data.
     dispatch();
   });
 
   setupInstallPrompt();
   registerServiceWorker();
+}
+
+async function boot() {
+  const bootEl = document.getElementById("boot-state");
+
+  if (STORE_MODE === "http") {
+    // HTTP mode: check if already authenticated (cookie from a previous
+    // session). If yes, proceed to bootstrap. If not, show login form.
+    try {
+      const user = await store.me();
+      if (user) {
+        await continueBootAfterAuth(bootEl);
+      } else {
+        showLoginForm(bootEl);
+      }
+    } catch {
+      showLoginForm(bootEl);
+    }
+  } else {
+    // Local mode: original boot path, unchanged
+    await store.init();
+
+    if (store.hydrateNotice) {
+      const notice = document.createElement("div");
+      notice.className = "nudge-card";
+      notice.setAttribute("role", "status");
+      notice.innerHTML = `<p>${escapeHtml(store.hydrateNotice)}</p>`;
+      document.body.insertBefore(notice, document.body.firstChild);
+    }
+
+    ctx.settings = await store.getSettings();
+
+    bootEl.remove();
+    document.getElementById("app-root").style.display = "";
+
+    mountAnnouncer(document.getElementById("live-region"));
+    updateBackupChip();
+
+    window.addEventListener("hashchange", dispatch);
+    await dispatch();
+
+    store.subscribe((event) => {
+      refreshSettingsAndChip();
+      if (ctx.suppressAutoRefresh) return;
+      dispatch();
+    });
+
+    setupInstallPrompt();
+    registerServiceWorker();
+  }
 }
 
 function setupInstallPrompt() {

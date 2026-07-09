@@ -2,7 +2,7 @@
 // for the shell. There is no remote data in this demo (data lives in the
 // DataStore mock), so this file never fetches a remote origin. Bump
 // CACHE_NAME on every shipped change so activate() clears the old shell.
-const CACHE_NAME = "throughline-shell-v1";
+const CACHE_NAME = "throughline-shell-v2";
 
 const SHELL_FILES = [
   "./",
@@ -36,6 +36,8 @@ const SHELL_FILES = [
   "./src/store/icsBuilder.js",
   "./src/store/validators.js",
   "./src/store/localStorageDataStore.js",
+  "./src/store/httpDataStore.js",
+  "./src/store/config.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/maskable-512.png",

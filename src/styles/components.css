@@ -309,3 +309,36 @@ dialog.confirm-dialog::backdrop {
   color: var(--muted);
   font-family: var(--font-serif);
 }
+
+/* ---- Login form (HTTP mode only) ---- */
+.login-form-wrap {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+}
+.login-form {
+  max-width: 360px;
+  width: 100%;
+}
+.login-form h1 {
+  font-family: var(--font-serif);
+  color: var(--primary);
+  margin-bottom: var(--sp-2);
+}
+.login-form p {
+  color: var(--muted);
+  margin-bottom: var(--sp-4);
+}
+.login-form input[type="password"] {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 1rem;
+}
+.login-form .btn { margin-top: var(--sp-2); width: 100%; }
