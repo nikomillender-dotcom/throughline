@@ -5,6 +5,7 @@
 const http = require("http");
 const fs = require("fs");
 const path = require("path");
+const os = require("os");
 
 const ROOT = __dirname;
 const PORT = process.env.PORT || 5173;
@@ -44,5 +45,15 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`Throughline dev server: http://localhost:${PORT}`);
+  console.log(`Throughline dev server (this computer): http://localhost:${PORT}/index.html`);
+  // Phones on the same Wi-Fi cannot use "localhost" (that means the phone
+  // itself); they need this machine's LAN address instead.
+  const nets = os.networkInterfaces();
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name]) {
+      if (net.family === "IPv4" && !net.internal) {
+        console.log(`Throughline dev server (phone, same Wi-Fi): http://${net.address}:${PORT}/index.html`);
+      }
+    }
+  }
 });
