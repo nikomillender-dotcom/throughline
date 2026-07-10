@@ -4,6 +4,7 @@
 // is authoritative for PUT (a client-supplied body.id is ignored if present,
 // closing off any id-swap surface at the one place it could matter).
 import * as contactsRepo from "../db/contactsRepo.js";
+import * as activitiesRepo from "../db/activitiesRepo.js";
 import * as auditRepo from "../db/auditRepo.js";
 import * as changeBus from "../services/changeBus.js";
 import { validateContact, isValidUuid } from "../lib/validators.js";
@@ -30,6 +31,7 @@ export function registerContactRoutes(router, db) {
       prong: q.prong || undefined,
       assignee: q.assignee || undefined,
       stage: q.stage || undefined,
+      eventTag: q.eventTag || undefined,
       dueOnOrBefore: q.dueOnOrBefore || undefined,
       search: q.search || undefined,
     };
@@ -127,5 +129,58 @@ export function registerContactRoutes(router, db) {
     auditRepo.record(db, { workspaceId, userId, action: "contact.restore", targetType: "contact", targetId: saved.id });
     changeBus.emit(workspaceId, { type: "contacts" });
     sendJson(res, 200, saved);
+  });
+
+  // v2 NEW (section 4, "plan section G"): hard delete of a contact, ALWAYS
+  // scrubbing this id from every activity's contactIds in the workspace, in
+  // ONE transaction. `activities=detach` (default) keeps every activity,
+  // solely-attached ones becoming contactIds: []. `activities=delete` ALSO
+  // deletes activities whose contactIds becomes empty as a RESULT of this
+  // delete (they were solely attached to this contact); an activity still
+  // attached to other partners is ALWAYS detached, never destroyed,
+  // regardless of mode.
+  router.delete("/api/contacts/:id", async (req, res, { params, url }) => {
+    const { workspaceId, userId } = requireAuth(db, req);
+    const existing = contactsRepo.get(db, workspaceId, params.id);
+    if (!existing) return sendJson(res, 404, { error: "Partner not found." });
+
+    const q = parseQuery(url);
+    const mode = q.activities === "delete" ? "delete" : "detach";
+    const now = nowISO();
+    const affectedActivityIds = activitiesRepo.activityIdsAttachedTo(db, workspaceId, params.id);
+
+    let activitiesDetached = 0;
+    let activitiesDeleted = 0;
+
+    db.exec("BEGIN");
+    try {
+      for (const activityId of affectedActivityIds) {
+        activitiesRepo.detachContact(db, workspaceId, activityId, params.id);
+        const remaining = activitiesRepo.countContactIds(db, workspaceId, activityId);
+        if (mode === "delete" && remaining === 0) {
+          // Solely attached to the deleted contact, AND the caller explicitly
+          // asked for cascade delete: gone. Never reached for an activity
+          // still attached to another partner (remaining > 0 keeps it).
+          activitiesRepo.remove(db, workspaceId, activityId);
+          activitiesDeleted += 1;
+        } else {
+          activitiesRepo.touchLastModified(db, workspaceId, activityId, now);
+          activitiesDetached += 1;
+        }
+      }
+      contactsRepo.remove(db, workspaceId, params.id);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    auditRepo.record(db, {
+      workspaceId, userId, action: "contact.delete", targetType: "contact", targetId: params.id,
+      meta: { mode, activitiesDetached, activitiesDeleted },
+    });
+    changeBus.emit(workspaceId, { type: "all" }); // contacts + activities both moved
+    res.writeHead(204);
+    res.end();
   });
 }

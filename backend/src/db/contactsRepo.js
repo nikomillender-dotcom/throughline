@@ -8,10 +8,12 @@ function rowToContact(row) {
     id: row.id,
     org: row.org,
     contactName: decryptField(row.contact_name_enc),
+    jobTitle: row.job_title || "",
     email: decryptField(row.email_enc),
     phone: decryptField(row.phone_enc),
     prong: row.prong,
     stage: row.stage,
+    eventTag: row.event_tag || "",
     lastContactDate: row.last_contact_date,
     promise: decryptField(row.promise_enc),
     promiseDueDate: row.promise_due_date,
@@ -59,6 +61,11 @@ export function list(db, workspaceId, filter = {}) {
     clauses.push("stage = ?");
     params.push(filter.stage);
   }
+  if (filter.eventTag) {
+    // v2 NEW: filter partners by the event they were met at (exact match).
+    clauses.push("event_tag = ?");
+    params.push(filter.eventTag);
+  }
   if (filter.dueOnOrBefore) {
     clauses.push("next_follow_up_date IS NOT NULL AND next_follow_up_date <= ?");
     params.push(filter.dueOnOrBefore);
@@ -89,22 +96,22 @@ export function list(db, workspaceId, filter = {}) {
 export function upsert(db, workspaceId, c) {
   db.prepare(
     `INSERT INTO contacts (
-      id, workspace_id, org, contact_name_enc, email_enc, phone_enc, prong, stage,
-      last_contact_date, promise_enc, promise_due_date, next_follow_up_date,
+      id, workspace_id, org, contact_name_enc, job_title, email_enc, phone_enc, prong, stage,
+      event_tag, last_contact_date, promise_enc, promise_due_date, next_follow_up_date,
       next_action_text, assignee, notes_enc, status, archived_reason, archived_at,
       sequence_id, sequence_step, cadence_override_days, ics_sequence, calendar_dirty,
       created_at, last_modified
     ) VALUES (
-      ?, ?, ?, ?, ?, ?, ?, ?,
-      ?, ?, ?, ?,
+      ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?, ?,
       ?, ?, ?, ?, ?,
       ?, ?
     )
     ON CONFLICT(workspace_id, id) DO UPDATE SET
-      org=excluded.org, contact_name_enc=excluded.contact_name_enc, email_enc=excluded.email_enc,
-      phone_enc=excluded.phone_enc, prong=excluded.prong, stage=excluded.stage,
-      last_contact_date=excluded.last_contact_date, promise_enc=excluded.promise_enc,
+      org=excluded.org, contact_name_enc=excluded.contact_name_enc, job_title=excluded.job_title,
+      email_enc=excluded.email_enc, phone_enc=excluded.phone_enc, prong=excluded.prong, stage=excluded.stage,
+      event_tag=excluded.event_tag, last_contact_date=excluded.last_contact_date, promise_enc=excluded.promise_enc,
       promise_due_date=excluded.promise_due_date, next_follow_up_date=excluded.next_follow_up_date,
       next_action_text=excluded.next_action_text, assignee=excluded.assignee, notes_enc=excluded.notes_enc,
       status=excluded.status, archived_reason=excluded.archived_reason, archived_at=excluded.archived_at,
@@ -112,8 +119,8 @@ export function upsert(db, workspaceId, c) {
       cadence_override_days=excluded.cadence_override_days, ics_sequence=excluded.ics_sequence,
       calendar_dirty=excluded.calendar_dirty, last_modified=excluded.last_modified`
   ).run(
-    c.id, workspaceId, c.org, encryptField(c.contactName), encryptField(c.email), encryptField(c.phone),
-    c.prong, c.stage,
+    c.id, workspaceId, c.org, encryptField(c.contactName), c.jobTitle || "", encryptField(c.email), encryptField(c.phone),
+    c.prong, c.stage, c.eventTag || "",
     c.lastContactDate, encryptField(c.promise), c.promiseDueDate, c.nextFollowUpDate,
     c.nextActionText || "", c.assignee, encryptField(c.notes), c.status, c.archivedReason || "", c.archivedAt,
     c.sequenceId, c.sequenceStep, c.cadenceOverrideDays, c.icsSequence || 0, c.calendarDirty ? 1 : 0,
@@ -125,4 +132,23 @@ export function upsert(db, workspaceId, c) {
 export function listAll(db, workspaceId) {
   const rows = db.prepare("SELECT * FROM contacts WHERE workspace_id = ?").all(workspaceId);
   return rows.map(rowToContact);
+}
+
+/** Hard delete (v2 NEW). Caller (routes/contacts.js) is responsible for the
+ * detach-vs-delete activity cascade BEFORE calling this, in the same
+ * transaction. */
+export function remove(db, workspaceId, id) {
+  db.prepare("DELETE FROM contacts WHERE workspace_id = ? AND id = ?").run(workspaceId, id);
+}
+
+/** v2 NEW (INV-8): true only if every id in `ids` resolves to an existing
+ * contact in this workspace. Used to reject a direct activity write whose
+ * contactIds references a partner that does not exist. */
+export function allExist(db, workspaceId, ids) {
+  if (!ids || ids.length === 0) return true;
+  const placeholders = ids.map(() => "?").join(",");
+  const row = db
+    .prepare(`SELECT COUNT(*) AS n FROM contacts WHERE workspace_id = ? AND id IN (${placeholders})`)
+    .get(workspaceId, ...ids);
+  return row.n === new Set(ids).size;
 }

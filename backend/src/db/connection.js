@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
+import { applySchemaMigrationV2 } from "./schemaMigrationV2.js";
 
 const schemaPath = fileURLToPath(new URL("./schema.sql", import.meta.url));
 
@@ -25,6 +26,7 @@ export function getDb() {
   _db.exec("PRAGMA foreign_keys = ON;");
   const schema = fs.readFileSync(schemaPath, "utf8");
   _db.exec(schema);
+  applySchemaMigrationV2(_db);
   return _db;
 }
 
@@ -34,6 +36,7 @@ export function openTestDb() {
   db.exec("PRAGMA foreign_keys = ON;");
   const schema = fs.readFileSync(schemaPath, "utf8");
   db.exec(schema);
+  applySchemaMigrationV2(db);
   return db;
 }
 

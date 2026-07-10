@@ -15,6 +15,7 @@ export class Router {
   post(pattern, handler) { this.add("POST", pattern, handler); }
   put(pattern, handler) { this.add("PUT", pattern, handler); }
   patch(pattern, handler) { this.add("PATCH", pattern, handler); }
+  delete(pattern, handler) { this.add("DELETE", pattern, handler); }
 
   /** Returns { handler, params } or null. `pathname` must already be decoded and have no query string. */
   match(method, pathname) {

@@ -1,15 +1,22 @@
-// GET /api/bootstrap (backend-spec.md section 4): hydrates the client in one
-// round trip AND triggers the first-login migration if a pending import is
-// staged for this workspace (section 6). Migration reuses the exact same
-// merge code path as POST /api/import (services/merge.js runMerge), just
-// with snapshotKind "pre-migration" for a clearer audit trail.
+// GET /api/bootstrap (backend-spec-v2.md section 4): hydrates the client in
+// one round trip AND runs, in order:
+//   1. the per-workspace CONTENT migration for already-stored v1 rows
+//      (services/workspaceMigration.js), if this workspace predates v2;
+//   2. the first-login JSON-ingest migration if a pending import is staged
+//      (section 6), reusing the exact same merge code path as
+//      POST /api/import (services/merge.js runMerge), just with snapshotKind
+//      "pre-migration" for a clearer audit trail.
 import * as contactsRepo from "../db/contactsRepo.js";
 import * as activitiesRepo from "../db/activitiesRepo.js";
 import * as settingsRepo from "../db/settingsRepo.js";
 import * as pendingImportsRepo from "../db/pendingImportsRepo.js";
 import * as auditRepo from "../db/auditRepo.js";
+import * as migrationResultsRepo from "../db/migrationResultsRepo.js";
+import * as lastImportSnapshotRepo from "../db/lastImportSnapshotRepo.js";
 import * as changeBus from "../services/changeBus.js";
-import { assertImportShape, runMerge } from "../services/merge.js";
+import { assertImportShape, runMerge, toWireMergeResult, CURRENT_SCHEMA_VERSION } from "../services/merge.js";
+import { seedUserNameFrom } from "../lib/migrate.js";
+import { ensureWorkspaceContentMigrated } from "../services/workspaceMigration.js";
 import { requireAuth } from "../auth/middleware.js";
 import { sendJson, HttpError } from "../httpUtil.js";
 
@@ -17,8 +24,18 @@ export function registerBootstrapRoute(router, db) {
   router.get("/api/bootstrap", async (req, res) => {
     const { workspaceId, userId } = requireAuth(db, req);
 
+    // Step 1: bring any already-stored v1 content up to v2 shape (the
+    // "Event: " backfill on rows that were never part of a JSON import).
+    // No-op for the common case (a workspace already at schemaVersion 2).
+    ensureWorkspaceContentMigrated(db, workspaceId, { userId });
+
+    // Step 2: consume a staged first-login JSON import, if any.
     const pending = pendingImportsRepo.takePending(db, workspaceId);
     if (pending) {
+      const settingsBeforeMerge = settingsRepo.get(db, workspaceId);
+      const isFreshWorkspace = !settingsBeforeMerge.lastSyncAt; // first-ever merge for this workspace
+      const wasV1File = pending.schemaVersion === 1;
+
       let file;
       try {
         file = assertImportShape(pending);
@@ -32,21 +49,28 @@ export function registerBootstrapRoute(router, db) {
       }
       const result = runMerge(db, { workspaceId, file, snapshotKind: "pre-migration" });
       pendingImportsRepo.markConsumed(db, workspaceId);
-      // Store the FULL MergeResult (not just counts): backend-spec.md section
-      // 4 defines bootstrap's return type as StoreFile only, with no stated
-      // mechanism for surfacing a migration's conflicts/needsFix back to a
-      // human reviewer. Flagged as an open question in the report. Pending a
-      // contract answer, the full result is retrievable via the additive,
-      // out-of-contract GET /api/migration/last-result (routes/migration.js),
-      // the same "flag loudly, do not improvise a UI" posture Lysithea used
-      // for her four additive DataStore methods.
-      auditRepo.record(db, { workspaceId, userId, action: "migration.applied", meta: result });
+      lastImportSnapshotRepo.record(db, workspaceId, result._snapshotId);
+
+      // v2 section 6.5: the userName seed is allowed in exactly ONE place,
+      // the trial owner's own first-ever migration into their fresh
+      // workspace. A later import (from the other person's phone, or any
+      // import once lastSyncAt is already set) must never reseed or flip it.
+      if (wasV1File && isFreshWorkspace) {
+        const seeded = seedUserNameFrom(pending.settings);
+        settingsRepo.patch(db, workspaceId, { userName: seeded });
+      }
+
+      const wireResult = toWireMergeResult(result);
+      // v2 section 7.1: persist the full MergeResult so
+      // GET /api/migration/last-result can return it once.
+      migrationResultsRepo.record(db, workspaceId, wireResult);
+      auditRepo.record(db, { workspaceId, userId, action: "migration.applied", meta: wireResult });
       changeBus.emit(workspaceId, { type: "all" });
     }
 
     const storeFile = {
       app: "throughline",
-      schemaVersion: 1,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
       exportedAt: null,
       settings: settingsRepo.get(db, workspaceId),
       contacts: contactsRepo.listAll(db, workspaceId),
