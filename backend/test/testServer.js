@@ -62,6 +62,7 @@ export function cookieClient(baseUrl) {
     post: (path, body) => request(path, { method: "POST", body: body !== undefined ? JSON.stringify(body) : undefined }),
     put: (path, body) => request(path, { method: "PUT", body: JSON.stringify(body) }),
     patch: (path, body) => request(path, { method: "PATCH", body: JSON.stringify(body) }),
+    del: (path) => request(path, { method: "DELETE" }),
     login: async (email, password) => {
       const res = await request("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
       return res;

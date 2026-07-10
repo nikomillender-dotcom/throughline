@@ -45,7 +45,7 @@ test("bootstrap returns the full StoreFile shape", async (t) => {
   assert.equal(res.status, 200);
   const body = await res.json();
   assert.equal(body.app, "throughline");
-  assert.equal(body.schemaVersion, 1);
+  assert.equal(body.schemaVersion, 2);
   assert.deepEqual(body.contacts, []);
   assert.deepEqual(body.activities, []);
   assert.ok(body.settings);
@@ -214,7 +214,7 @@ test("saveSettings never changes schemaVersion even if the client sends one", as
   await client.login(email, password);
   const res = await client.patch("/api/settings", { schemaVersion: 999, alarmTime: "10:30" });
   const body = await res.json();
-  assert.equal(body.schemaVersion, 1);
+  assert.equal(body.schemaVersion, 2);
   assert.equal(body.alarmTime, "10:30");
 });
 
