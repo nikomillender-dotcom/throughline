@@ -46,8 +46,14 @@
         </a>
         <span id="backup-chip" class="chip chip--muted">Last backup: never</span>
       </header>
-      <div id="live-region" class="visually-hidden" aria-live="polite" role="status"></div>
     </div>
+
+    <!-- v2.1: moved OUT of #app-header-wrap. app.js sets that wrap's
+         display:none on the onboarding route, and a display:none live
+         region never announces to AT (a real bug this round's onboarding
+         Back-button step-indicator announcement (A1, W4) would otherwise
+         silently hit). The shared live region must survive on EVERY route. -->
+    <div id="live-region" class="visually-hidden" aria-live="polite" role="status"></div>
 
     <main id="app-main" tabindex="-1"></main>
   </div>

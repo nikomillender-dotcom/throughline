@@ -8,6 +8,7 @@ const ROWS = [
   { section: "calendar", label: "Calendar" },
   { section: "name", label: "Name" },
   { section: "rhythm", label: "Follow-up rhythm" },
+  { section: "support-ranks", label: "What are Support Ranks?" }, // v2.1 D1
   { section: "install", label: "Install" },
   { section: "data", label: "Data" },
   { section: "about", label: "About" },

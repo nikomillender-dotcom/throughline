@@ -19,6 +19,27 @@
   --prong-school: #1D6A8C;
   --prong-employer: #6A4C93;
 
+  /* v2.1 (section 5.1): the rank badge's FINALIZED ring + ink tokens, per
+     Frederick's S1 checkpoint pass computed against this --paper surface
+     (the worse case vs --surface). Ring clears 3:1 (1.4.11, UI-component
+     boundary); ink clears 4.5:1 (1.4.3, text). The letter is always the
+     sole information carrier (1.4.1 never color-alone); the ring is
+     redundant reinforcement. Never ship a ring hex that has not been
+     checkpoint-verified against this exact --paper value. */
+  --rank-e-ring: #988C7F; /* 3.10:1 on paper */
+  --rank-e-ink: #6B5E50; /* 5.93:1 on paper */
+  --rank-d-ring: #AA845D; /* 3.21:1 on paper */
+  --rank-d-ink: #7A5A34; /* 5.94:1 on paper */
+  --rank-c-ring: #669585; /* 3.20:1 on paper */
+  --rank-c-ink: #2F6553; /* 6.38:1 on paper */
+  --rank-b-ring: #4E86A6; /* 3.75:1 on paper */
+  --rank-b-ink: #2C5A76; /* 7.00:1 on paper */
+  --rank-a-ring: #B18432; /* 3.19:1 on paper */
+  --rank-a-ink: #8A5A12; /* 5.58:1 on paper */
+  --rank-s-ring: #C15F3C; /* 3.99:1 on paper; the app hero terracotta accent */
+  --rank-s-ink: #8F3E22; /* 6.88:1 on paper */
+  --rank-s-inner-ring: #D9A23E; /* decorative-only subtle gold inner ring, S pinnacle */
+
   /* Type */
   --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;

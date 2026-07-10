@@ -1,15 +1,21 @@
-// The character card (frontend-spec-v2.md section 5) [NEW flagship screen].
-// Route #/partners/:id. A row tap in Partners now opens THIS, not the edit
-// form (section 3.1); the edit form moved to #/partners/:id/edit.
+// The character card (frontend-spec-v2.md section 5) [NEW flagship screen],
+// extended by v2.1 (sections 1.4, 5.1, 7, 11). Route #/partners/:id. A row
+// tap in Partners now opens THIS, not the edit form (section 3.1); the edit
+// form moved to #/partners/:id/edit.
 import { COPY } from "../copy.js";
 import { PRONG_META, STAGE_LABELS, ACTIVITY_STATUS_LABELS, DROP_REASONS } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
-import { escapeHtml } from "../dom.js";
+import { escapeHtml, collapseAndRemove } from "../dom.js";
 import { wirePressMenu } from "../components/pressMenu.js";
 import { confirmDialog } from "../components/confirmDialog.js";
+import { rankBadgeHTML } from "../components/rankBadge.js";
 import { formatDisplayDate, todayStr } from "../../store/dateUtil.js";
 import { computeSupportRank, RANK_ORDER, POINTS_PER_RANK } from "../../store/supportRank.js";
 
+// v2.1 (section 5.1): the rank bar now leads with the shared circular
+// rankBadge component (identical to the one on the partner row) instead of
+// a bare serif letter, so the badge language is consistent everywhere it
+// appears. The quiet (i) (section 11) sits right beside it.
 function rankBarHTML(rank, pointsInRank, pointsToNext) {
   const idx = RANK_ORDER.indexOf(rank);
   const nextRank = RANK_ORDER[idx + 1];
@@ -35,7 +41,10 @@ function rankBarHTML(rank, pointsInRank, pointsToNext) {
 
   return `
     <div class="rank-bar-wrap">
-      <p class="rank-letter">${rank}</p>
+      <div class="rank-badge-row">
+        ${rankBadgeHTML(rank, { size: 40 })}
+        <a class="rank-info-btn" href="#/settings/support-ranks" aria-label="${escapeHtml(COPY.rankExplainerLinkLabel)}">${icons.info()}</a>
+      </div>
       <div class="rank-bar" role="img" aria-label="${escapeHtml(ariaLabel)}">${notches}</div>
     </div>`;
 }
@@ -63,6 +72,13 @@ function historyRowHTML(activity) {
   const statusClass = activity.status === "completed" ? "chip--status-completed" : "chip--status-planning";
   const statusLabel = ACTIVITY_STATUS_LABELS[activity.status] || activity.status;
   const prongLabel = PRONG_META[activity.prong]?.label || activity.prong;
+  // v2.1 (section 1.4): a small "Promise: kept" / "Promise: cleared" line on
+  // the row for an activity whose promise was resolved (kept/cleared promises
+  // are NOT shown in the open group; they live in the interaction history).
+  const promiseHistoryLine =
+    activity.promiseStatus === "kept" || activity.promiseStatus === "cleared"
+      ? `<span class="meta">Promise: ${activity.promiseStatus}</span>`
+      : "";
   return `
     <li class="history-row" data-activity-id="${activity.id}">
       <div class="history-row__main">
@@ -74,9 +90,31 @@ function historyRowHTML(activity) {
             ${PRONG_ICON[activity.prong] ? PRONG_ICON[activity.prong]() : ""}
           </span>
           <span class="chip ${statusClass}">${escapeHtml(statusLabel)}</span>
+          ${promiseHistoryLine}
         </div>
       </div>
       <button type="button" class="icon-btn" data-note-btn aria-label="Open note for ${escapeHtml(activity.title)}">${icons.info()}</button>
+    </li>`;
+}
+
+// v2.1 (section 1.4): one calm row per open promise: the text, its due date
+// (or "no date"), and two quiet actions (Kept / Clear). Links into the
+// source interaction's detail/editor (section 1.5).
+function promiseRowHTML(activity, contactId) {
+  const dateLabel = activity.promiseDueDate ? formatDisplayDate(activity.promiseDueDate) : COPY.promiseNoDate;
+  const returnParam = encodeURIComponent(`partners/${contactId}`);
+  return `
+    <li class="promise-row" data-activity-id="${activity.id}">
+      <div class="promise-row__main">
+        <p class="promise-row__text">
+          <a href="#/activity/${activity.id}/note?return=${returnParam}">${escapeHtml(activity.promise)}</a>
+        </p>
+        <p class="meta">${escapeHtml(dateLabel)}</p>
+      </div>
+      <div class="btn-row promise-row__actions">
+        <button type="button" class="btn btn--tonal btn--small" data-promise-action="kept" data-activity-id="${activity.id}">${icons.checkCircle()}${escapeHtml(COPY.promiseKept)}</button>
+        <button type="button" class="btn btn--ghost btn--small" data-promise-action="clear" data-activity-id="${activity.id}">${escapeHtml(COPY.promiseClear)}</button>
+      </div>
     </li>`;
 }
 
@@ -98,6 +136,9 @@ export async function mount(main, ctx, params, opts = {}) {
     ctx.store.listActivities({ contactId: id, archived: true }),
   ]);
   const allAttached = [...visibleHistory, ...archivedHistory];
+  // v2.1 (section 1.4, INV-9): only NON-archived activities with
+  // promiseStatus "open" feed the open-promises group.
+  const openPromises = visibleHistory.filter((a) => a.promiseStatus === "open");
 
   const settings = await ctx.store.getSettings();
   const { rank, pointsInRank, pointsToNext, slipped } = computeSupportRank(contact, allAttached, settings, today);
@@ -127,6 +168,7 @@ export async function mount(main, ctx, params, opts = {}) {
         <div class="press-menu" id="card-press-menu" role="menu" aria-orientation="vertical" hidden>
           <button type="button" role="menuitem" data-press-action="edit">Edit</button>
           <button type="button" role="menuitem" data-press-action="history">History</button>
+          <button type="button" role="menuitem" data-press-action="log">${escapeHtml(COPY.logInteraction)}</button>
         </div>
       </div>
     </div>
@@ -137,6 +179,14 @@ export async function mount(main, ctx, params, opts = {}) {
       ${rankBarHTML(rank, pointsInRank, pointsToNext)}
       ${rankLines}
     </section>
+
+    ${openPromises.length > 0 ? `
+    <section aria-labelledby="open-promises-heading" id="open-promises-section">
+      <h2 id="open-promises-heading" tabindex="-1">${escapeHtml(COPY.openPromisesHeading)}</h2>
+      <ul class="promise-list" id="open-promises-list">${openPromises.map((a) => promiseRowHTML(a, contact.id)).join("")}</ul>
+    </section>` : ""}
+
+    <div id="first-interaction-nudge"></div>
 
     <div class="btn-row" style="margin: var(--sp-4) 0">
       <button type="button" class="btn btn--primary" id="log-interaction-btn">${escapeHtml(COPY.logInteraction)}</button>
@@ -159,7 +209,55 @@ export async function mount(main, ctx, params, opts = {}) {
     ctx.navigate(`#/interaction/new?contactId=${contact.id}`);
   });
 
-  // ---- Header press-menu (Edit / History, View dropped since we're on it) ----
+  // ---- v2.1 E3: the one-time first-interaction nudge on a fresh card ----
+  if (opts.query?.nudge === "1") {
+    const nudgeWrap = main.querySelector("#first-interaction-nudge");
+    nudgeWrap.innerHTML = `
+      <div class="nudge-card" id="first-nudge-card">
+        <p>${escapeHtml(COPY.firstInteractionNudge(name))}</p>
+        <div class="btn-row">
+          <button class="btn btn--tonal btn--small" id="nudge-log-interaction">${escapeHtml(COPY.logInteraction)}</button>
+          <button class="btn btn--ghost btn--small" id="nudge-dismiss">Dismiss</button>
+        </div>
+      </div>`;
+    nudgeWrap.querySelector("#nudge-log-interaction").addEventListener("click", () => {
+      ctx.navigate(`#/interaction/new?contactId=${contact.id}`);
+    });
+    nudgeWrap.querySelector("#nudge-dismiss").addEventListener("click", () => {
+      nudgeWrap.querySelector("#first-nudge-card")?.remove();
+    });
+  }
+
+  // ---- v2.1 (section 1.4): open-promise Kept / Clear actions ----
+  main.querySelectorAll("[data-promise-action]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const activityId = btn.dataset.activityId;
+      const activity = openPromises.find((a) => a.id === activityId);
+      if (!activity) return;
+      const status = btn.dataset.promiseAction === "kept" ? "kept" : "cleared";
+      await ctx.withLocalMutation(() =>
+        ctx.store.updateActivityPromise(activityId, activity.promise, activity.promiseDueDate, status)
+      );
+      ctx.announce(status === "kept" ? COPY.promiseMarkedKeptAnnounce : COPY.promiseClearedAnnounce);
+      moveFocusAfterPromiseRemoval(activityId);
+    });
+  });
+
+  function moveFocusAfterPromiseRemoval(activityId) {
+    const row = main.querySelector(`.promise-row[data-activity-id="${activityId}"]`);
+    if (!row) return;
+    const next = row.nextElementSibling;
+    collapseAndRemove(row, () => {
+      if (next) {
+        const focusTarget = next.querySelector("a, button");
+        if (focusTarget) focusTarget.focus();
+      } else {
+        main.querySelector("#open-promises-heading")?.focus();
+      }
+    });
+  }
+
+  // ---- Header press-menu (Edit / History / Log an interaction) ----
   const pressBtn = main.querySelector(".card-header .press-btn");
   const pressMenu = main.querySelector("#card-press-menu");
   wirePressMenu({
@@ -173,6 +271,8 @@ export async function mount(main, ctx, params, opts = {}) {
       else if (action === "history") {
         main.querySelector("#history-heading")?.focus();
         main.querySelector("#history-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } else if (action === "log") {
+        ctx.navigate(`#/interaction/new?contactId=${contact.id}`);
       }
     });
   });

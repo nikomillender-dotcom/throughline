@@ -9,10 +9,11 @@ import { escapeHtml } from "../dom.js";
 import { todayStr } from "../../store/dateUtil.js";
 import { quarterKeyFor } from "../../store/quarterUtil.js";
 import { looksLikeStudentPII } from "../../store/piiGuard.js";
+import { partnerLabel, partnerMatches } from "../partnerLabel.js";
 
 export async function mount(main, ctx) {
   const activeContacts = await ctx.store.listContacts({ status: "active" });
-  const selected = new Map(); // id -> org, preserves the order picked
+  const selected = new Map(); // id -> "Name (Org)" label, preserves the order picked
 
   main.innerHTML = `
     <h1>${escapeHtml(COPY.logActivity)}</h1>
@@ -72,10 +73,10 @@ export async function mount(main, ctx) {
   const searchInput = main.querySelector("#act-partner-search");
 
   function renderChips() {
-    chipsWrap.innerHTML = [...selected.entries()].map(([id, org]) => `
+    chipsWrap.innerHTML = [...selected.entries()].map(([id, label]) => `
       <button type="button" class="chip chip--removable" data-remove-partner="${id}">
-        ${escapeHtml(org)} <span aria-hidden="true">&times;</span>
-        <span class="visually-hidden">Remove ${escapeHtml(org)}</span>
+        ${escapeHtml(label)} <span aria-hidden="true">&times;</span>
+        <span class="visually-hidden">Remove ${escapeHtml(label)}</span>
       </button>`).join("");
     chipsWrap.querySelectorAll("[data-remove-partner]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -87,19 +88,21 @@ export async function mount(main, ctx) {
   }
 
   function renderList() {
-    const q = searchInput.value.trim().toLowerCase();
-    const filtered = activeContacts.filter((c) => !selected.has(c.id) && (!q || c.org.toLowerCase().includes(q) || c.contactName.toLowerCase().includes(q)));
+    const q = searchInput.value.trim();
+    const filtered = activeContacts.filter((c) => !selected.has(c.id) && partnerMatches(c, q));
+    // v2.1 (B4, section 6): "Name (Organization)" everywhere a partner is
+    // picked, person-first, this is a networking app.
     listWrap.innerHTML = filtered.slice(0, 25).map((c) => `
       <li>
         <label class="chip-picker__option">
-          <input type="checkbox" data-add-partner="${c.id}" data-org="${escapeHtml(c.org)}">
-          ${escapeHtml(c.org)}${c.contactName ? ` (${escapeHtml(c.contactName)})` : ""}
+          <input type="checkbox" data-add-partner="${c.id}" data-label="${escapeHtml(partnerLabel(c))}">
+          ${escapeHtml(partnerLabel(c))}
         </label>
       </li>`).join("");
     listWrap.querySelectorAll("[data-add-partner]").forEach((cb) => {
       cb.addEventListener("change", () => {
         if (cb.checked) {
-          selected.set(cb.dataset.addPartner, cb.dataset.org);
+          selected.set(cb.dataset.addPartner, cb.dataset.label);
           renderChips();
           renderList();
         }

@@ -48,6 +48,7 @@ import * as settingsBackupView from "./ui/views/settings/backup.js";
 import * as settingsCalendarView from "./ui/views/settings/calendar.js";
 import * as settingsNameView from "./ui/views/settings/name.js";
 import * as settingsRhythmView from "./ui/views/settings/rhythm.js";
+import * as settingsSupportRanksView from "./ui/views/settings/supportRanks.js"; // v2.1 D1
 import * as settingsInstallView from "./ui/views/settings/install.js";
 import * as settingsDataView from "./ui/views/settings/data.js";
 import * as settingsAboutView from "./ui/views/settings/about.js";
@@ -57,6 +58,7 @@ const SETTINGS_PAGES = {
   calendar: settingsCalendarView,
   name: settingsNameView,
   rhythm: settingsRhythmView,
+  "support-ranks": settingsSupportRanksView, // v2.1 D1
   install: settingsInstallView,
   data: settingsDataView,
   about: settingsAboutView,

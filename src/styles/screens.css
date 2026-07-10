@@ -76,7 +76,7 @@
 .partner-row__top {
   display: flex;
   justify-content: space-between;
-  align-items: baseline;
+  align-items: center; /* v2.1 B2/B3: was baseline; centers the rank badge against the name */
   gap: var(--sp-2);
 }
 .partner-row__org {
@@ -176,17 +176,30 @@
   justify-content: center;
 }
 
-/* ---- v2 (section 3.2/3.6): partner row typography swap + press-button slot ---- */
+/* ---- v2 (section 3.2/3.6) partner row + press-button slot, v2.1 B2/B3:
+   person-first layout, badge right-aligned, row press button vertically
+   CENTERED against the two-line row (was top-aligned). ---- */
 .partner-row-item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--sp-2);
   margin-bottom: var(--sp-2);
 }
 .partner-row-item .partner-row { flex: 1 1 auto; margin-bottom: 0; }
-.partner-row-item .row-press { padding-top: var(--sp-1); }
 .filter-row--selects { gap: var(--sp-4); align-items: flex-end; }
 .field--inline { margin-bottom: var(--sp-3); min-width: 140px; flex: 1 1 auto; }
+
+/* v2.1 B3 (section 5): NAME leads (serif, loudest), right-aligned rank
+   badge (shares .partner-row__top with .partner-row__org above, now
+   center-aligned so the badge sits centered against the name); the meta
+   line drops to a muted prong-icon + org + due-date/overdue/archived row.
+   The stage word/chip is gone; the badge now carries "where this
+   relationship is". */
+.partner-row__name {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.05rem;
+}
 
 /* ---- v2 (section 5): the character card ---- */
 .card-header {
@@ -208,7 +221,16 @@
 
 .rank-section { margin: var(--sp-4) 0; }
 .rank-bar-wrap { margin-bottom: var(--sp-2); }
-.rank-letter { font-family: var(--font-serif); font-size: 2.25rem; font-weight: 700; margin: 0 0 var(--sp-2) 0; }
+/* v2.1 (section 5.1): the card's rank display now leads with the shared
+   circular rankBadge component (see .rank-badge below) instead of a bare
+   serif letter, so the same badge language reads identically on the row
+   and the card. The quiet (i) (section 11) sits right beside it. */
+.rank-badge-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
 .rank-bar { display: flex; gap: 4px; }
 .rank-notch-col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; }
 .rank-notch {
@@ -224,6 +246,122 @@
 .rank-notch__label { font-size: 0.75rem; font-weight: 700; color: var(--muted); }
 .rank-line { margin: var(--sp-1) 0; }
 .rank-line--close { color: var(--primary-dark); font-weight: 600; }
+
+/* ---- v2.1 (section 5.1): the color-coded rank badge, shared by the
+   partner row and the character card (rankBadge.js). OUTLINED (ring + ink
+   letter on the surface it sits on), never a filled chip: dodges the
+   yellow-on-yellow contrast trap. The letter is ALWAYS the sole
+   information carrier (1.4.1 never color-alone); the ring is redundant
+   reinforcement, sized to clear 3:1 on --paper (1.4.11). ---- */
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--rank-badge-size, 28px);
+  height: var(--rank-badge-size, 28px);
+  border-radius: 50%;
+  border: 2px solid;
+  background: transparent;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: calc(var(--rank-badge-size, 28px) * 0.46);
+  line-height: 1;
+}
+.rank-badge--e { border-color: var(--rank-e-ring); color: var(--rank-e-ink); }
+.rank-badge--d { border-color: var(--rank-d-ring); color: var(--rank-d-ink); }
+.rank-badge--c { border-color: var(--rank-c-ring); color: var(--rank-c-ink); }
+.rank-badge--b { border-color: var(--rank-b-ring); color: var(--rank-b-ink); }
+.rank-badge--a { border-color: var(--rank-a-ring); color: var(--rank-a-ink); }
+.rank-badge--s {
+  border-color: var(--rank-s-ring);
+  color: var(--rank-s-ink);
+  /* the pinnacle rank: a subtle decorative gold inner ring (never the
+     information carrier, purely a "you made it" flourish) */
+  box-shadow: inset 0 0 0 2px rgba(217, 162, 62, 0.35);
+}
+
+/* ---- v2.1 (section 11): the quiet (i) beside the rank bar/badge. Real
+   link, muted, no glow; W5, the global :focus-visible ring (base.css) must
+   NEVER be suppressed here. ---- */
+.rank-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 50%;
+  color: var(--muted);
+  text-decoration: none;
+  flex-shrink: 0;
+}
+.rank-info-btn .icon { width: 18px; height: 18px; }
+.rank-info-btn:hover { color: var(--primary-dark); }
+
+/* ---- v2.1 (section 1.4): the "Open promises" group on the card ---- */
+.promise-list { list-style: none; margin: 0; padding: 0; }
+.promise-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  border-bottom: 1px solid var(--hairline);
+  padding: var(--sp-2) 0;
+  flex-wrap: wrap;
+}
+.promise-row__main { flex: 1 1 220px; min-width: 0; }
+.promise-row__text { margin: 0; font-weight: 600; }
+.promise-row__text a { text-decoration: none; }
+.promise-row__text a:hover { text-decoration: underline; }
+.promise-row__actions { flex-shrink: 0; }
+
+/* ---- v2.1 (section 1.3): the "new or replaces?" prompt ---- */
+.promise-prompt-dialog { text-align: left; }
+.promise-prompt__old {
+  font-style: italic;
+  color: var(--muted);
+  border-left: 3px solid var(--hairline);
+  padding-left: var(--sp-3);
+}
+
+/* ---- v2.1 (section 10): the org autocomplete combobox ---- */
+.org-autocomplete { position: relative; }
+.org-autocomplete__listbox {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  z-index: 15;
+  margin: 0;
+  padding: var(--sp-1);
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: 0 4px 16px rgba(31, 36, 34, 0.16);
+  max-height: 260px;
+  overflow-y: auto;
+}
+.org-autocomplete__listbox[hidden] { display: none !important; }
+.org-autocomplete__option {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.org-autocomplete__option.is-active,
+.org-autocomplete__option:hover {
+  background: var(--paper);
+}
+.org-autocomplete__empty {
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
 
 .history-list { list-style: none; margin: 0; padding: 0; }
 .history-row {

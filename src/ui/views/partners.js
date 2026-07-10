@@ -1,9 +1,18 @@
+// Partners list, person-first row flipped by v2.1 B3 (frontend-spec-v2.1.md
+// section 5, per Niko's sketch "Partner entry.png"): NAME leads (serif,
+// loudest), the prong icon + org drop to a muted meta line, the stage
+// word/chip is REMOVED from the row (the rank badge now carries "where this
+// relationship is"), and a circled, color-coded rank badge sits right-
+// aligned and vertically centered. B1 adds "Log an interaction" to the row
+// press-menu; B2 vertically centers the press button against the row.
 import { COPY } from "../copy.js";
 import { PRONG_META, STAGE_LABELS, SORT_OPTIONS } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
+import { rankBadgeHTML } from "../components/rankBadge.js";
 import { escapeHtml } from "../dom.js";
 import { wirePressMenu } from "../components/pressMenu.js";
 import { formatDisplayDate, todayStr, isBefore, daysBetween } from "../../store/dateUtil.js";
+import { computeSupportRank } from "../../store/supportRank.js";
 
 /**
  * v2 section 3.4: compute interaction counts + latest-interaction dates ONCE
@@ -21,6 +30,24 @@ function buildInteractionMaps(activities) {
     }
   }
   return { countMap, latestMap };
+}
+
+/**
+ * v2.1 (section 4/5): builds a contactId -> attachedActivities[] map from
+ * the COMBINED visible + archived activity set ONCE per render, so
+ * computeSupportRank (which needs archived activities too, Frederick WATCH
+ * 13) never triggers a per-row store call.
+ */
+function buildActivitiesByContact(combinedActivities) {
+  const map = new Map();
+  for (const a of combinedActivities) {
+    const ids = Array.isArray(a.contactIds) ? a.contactIds : [];
+    for (const id of ids) {
+      if (!map.has(id)) map.set(id, []);
+      map.get(id).push(a);
+    }
+  }
+  return map;
 }
 
 function sortContacts(list, sortKey, countMap, latestMap) {
@@ -157,6 +184,14 @@ export async function mount(main, ctx) {
     const { countMap, latestMap } = buildInteractionMaps(allActivities);
     active = sortContacts(active, state.sort, countMap, latestMap);
 
+    // v2.1 (section 4/5): rank needs archived activities too (accrual is a
+    // relationship-history concept, not a Log-visibility one), and settings
+    // for the cadence math. Both computed ONCE per render, not per row.
+    const archivedActivities = await ctx.store.listActivities({ archived: true });
+    const activitiesByContact = buildActivitiesByContact([...allActivities, ...archivedActivities]);
+    const settingsNow = await ctx.store.getSettings();
+    const today = todayStr();
+
     const wrap = main.querySelector("#partner-list-wrap");
     if (active.length === 0 && archived.length === 0) {
       const isFiltered = state.search || state.prong !== "all" || state.stage !== "all" || state.eventTag !== "all";
@@ -174,7 +209,10 @@ export async function mount(main, ctx) {
       return;
     }
 
-    wrap.innerHTML = `<ul class="partner-list">${[...active.map((c) => rowHTML(c, false)), ...archived.map((c) => rowHTML(c, true))].join("")}</ul>`;
+    wrap.innerHTML = `<ul class="partner-list">${[
+      ...active.map((c) => rowHTML(c, false, activitiesByContact, settingsNow, today)),
+      ...archived.map((c) => rowHTML(c, true, activitiesByContact, settingsNow, today)),
+    ].join("")}</ul>`;
 
     wrap.querySelectorAll("[data-open]").forEach((row) => {
       row.addEventListener("click", () => ctx.navigate(`#/partners/${row.dataset.open}`));
@@ -186,8 +224,9 @@ export async function mount(main, ctx) {
       });
     });
 
-    // v2 section 3.2: the row press-button (View / Edit / History), a
-    // sibling of the row's open-button so no interactive element nests.
+    // v2 section 3.2 / v2.1 B1: the row press-button (View / Edit / History /
+    // Log an interaction), a sibling of the row's open-button so no
+    // interactive element nests.
     wrap.querySelectorAll(".partner-row-item").forEach((li) => {
       const btn = li.querySelector(".press-btn");
       const menu = li.querySelector(".press-menu");
@@ -204,6 +243,7 @@ export async function mount(main, ctx) {
           if (action === "view") ctx.navigate(`#/partners/${id}`);
           else if (action === "edit") ctx.navigate(`#/partners/${id}/edit`);
           else if (action === "history") ctx.navigate(`#/partners/${id}?focus=history`);
+          else if (action === "log") ctx.navigate(`#/interaction/new?contactId=${id}`);
         });
       });
     });
@@ -216,23 +256,36 @@ export async function mount(main, ctx) {
     menu.classList.toggle("press-menu--up", spaceBelow < menuHeight + 16);
   }
 
-  function rowHTML(c, archived) {
-    const today = todayStr();
+  function rowHTML(c, archived, activitiesByContact, settingsNow, today) {
     const overdue = !archived && isBefore(c.nextFollowUpDate, today);
     const meta = PRONG_META[c.prong];
     const iconFn = PRONG_ICON[c.prong];
+    const attached = activitiesByContact.get(c.id) || [];
+    const { rank } = computeSupportRank(c, attached, settingsNow, today);
+
+    // v2.1 B3: NAME leads; fallback to org when contactName is "" (org is
+    // always present, never render an empty primary line). The meta line
+    // shows the prong icon, and repeats org ONLY when the primary line did
+    // not already use it as the fallback.
+    const primaryName = c.contactName || c.org;
+    const showOrgInMeta = Boolean(c.contactName);
+
     return `
       <li class="partner-row-item">
         <button class="partner-row${archived ? " partner-row--archived" : ""}" data-open="${c.id}">
           <div class="partner-row__top">
-            <span class="partner-row__org">${escapeHtml(c.org)}</span>
-            ${archived ? "" : `<span class="meta">${overdue ? `${daysBetween(c.nextFollowUpDate, today)}d overdue` : formatDisplayDate(c.nextFollowUpDate)}</span>`}
+            <span class="partner-row__name">${escapeHtml(primaryName)}</span>
+            ${rankBadgeHTML(rank)}
           </div>
           <div class="partner-row__meta">
-            <span class="chip chip--small chip--prong-${c.prong}">${iconFn()}${escapeHtml(meta.label)}</span>
-            <span class="meta">${escapeHtml(STAGE_LABELS[c.stage])}</span>
-            ${c.contactName ? `<span class="meta">${escapeHtml(c.contactName)}</span>` : ""}
-            ${archived ? `<span class="chip chip--muted">Archived: ${escapeHtml(c.archivedReason)}</span>` : ""}
+            <span class="prong-icon-only" title="${escapeHtml(meta.label)}">
+              <span class="visually-hidden">${escapeHtml(meta.label)}</span>
+              ${iconFn()}
+            </span>
+            ${showOrgInMeta ? `<span class="meta">${escapeHtml(c.org)}</span>` : ""}
+            ${archived
+              ? `<span class="chip chip--muted">Archived: ${escapeHtml(c.archivedReason)}</span>`
+              : `<span class="meta">${overdue ? `${daysBetween(c.nextFollowUpDate, today)}d overdue` : formatDisplayDate(c.nextFollowUpDate)}</span>`}
           </div>
         </button>
         <div class="row-press">
@@ -245,6 +298,7 @@ export async function mount(main, ctx) {
             <button type="button" role="menuitem" data-press-action="view">View</button>
             <button type="button" role="menuitem" data-press-action="edit">Edit</button>
             <button type="button" role="menuitem" data-press-action="history">History</button>
+            <button type="button" role="menuitem" data-press-action="log">${escapeHtml(COPY.logInteraction)}</button>
           </div>
         </div>
         ${archived ? `<div class="btn-row" style="margin-top: var(--sp-1)"><button class="btn btn--tonal btn--small" data-restore="${c.id}">Restore</button></div>` : ""}

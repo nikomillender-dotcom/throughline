@@ -2,10 +2,25 @@
 // No em dashes, no en dashes, anywhere in this file. Run dash_guard before ship.
 
 export const COPY = {
-  onboarding1: "This is your follow-through, in one place. It shows the next single thing to do, then gets out of your way.",
-  onboarding2: "It never holds student information. Organizations and professional contacts only.",
-  onboarding3: "Your data lives in this browser. Export a backup now, and after every big day.",
-  onboarding3Button: "Set my weekly reminder.",
+  // ---- v2.1 (A2, frontend-spec-v2.1.md section 8): six-step onboarding,
+  // Back available from step 2. Retires the v2 three-step copy (onboarding1/
+  // 2/3): the whole flow is now this teaching sequence, ending on the
+  // log-an-interaction habit that pairs with E3's first-interaction nudge.
+  onboardingStep1Heading: "Welcome to Throughline",
+  onboardingStep1Body: "Welcome to Throughline. This is your quiet place to keep up with the people and partners you work with, so good relationships do not go cold just because life got busy.",
+  onboardingStep2Heading: "Add your people",
+  onboardingStep2Body: "Start by adding a partner: a person and the organization they are with. You do not need much, just who they are and how you know them. You can always add more later.",
+  onboardingStep3Heading: "Keep a rhythm",
+  onboardingStep3Body: "Every time you talk, log a quick interaction. Throughline remembers when you last connected and gently reminds you when it is time to reach out again. Each partner can move at their own pace, weekly, monthly, or once a quarter.",
+  onboardingStep4Heading: "Support ranks",
+  onboardingStep4Body: "As you stay in touch, each relationship earns a support rank, from E up to S. It is just a warm little signal of how invested you are. Silence within a partner's own rhythm never costs you anything. (There is a full explainer in Settings if you are curious.)",
+  onboardingStep5Heading: "Promises",
+  onboardingStep5Body: "When you tell someone you will do something, log it as a promise on that interaction. Throughline keeps your open promises in front of you so you never drop the ball.",
+  onboardingStep6Heading: "Get started",
+  onboardingStep6Body: "That is the whole idea: add your people, keep a rhythm, keep your word. Let's add your first partner.",
+  onboardingBack: "Back",
+  onboardingGetStarted: "Get started",
+
   todayGreeting: (name) => `Here's what's due, ${name}.`,
   dueSummary: (dueCount, overdueCount) => {
     const dueLine = `${dueCount} follow-up${dueCount === 1 ? "" : "s"} due`;
@@ -70,4 +85,42 @@ export const COPY = {
   activityDeletedToast: "Activity deleted.",
   activityRestoredToast: "Activity restored from archive.",
   partnerDeletedToast: "Partner deleted.",
+
+  // ---- v2.1 (C2, section 1.3): the "new or replaces?" promise prompt ----
+  promisePromptTitle: (name) => `You already have an open promise with ${name}:`,
+  promisePromptQuestion: "Is this a new promise, or does it replace that one?",
+  promisePromptNew: "It's a new promise",
+  promisePromptReplaces: "It replaces the old one",
+  promisePromptClearFailed: "Could not retire the old promise, both are showing.",
+
+  // ---- v2.1 (section 1.4): open-promise actions on the card ----
+  openPromisesHeading: "Open promises",
+  promiseKept: "Kept",
+  promiseClear: "Clear",
+  promiseMarkedKeptAnnounce: "Promise marked kept.",
+  promiseClearedAnnounce: "Promise cleared.",
+  promiseNoDate: "no date",
+
+  // ---- v2.1 (section 1.2): the interaction form's Promise area ----
+  promiseFieldLabel: "What you promised",
+  promiseDateFieldLabel: "By when",
+
+  // ---- v2.1 (E3, section 7): the first-interaction nudge on a fresh card ----
+  firstInteractionNudge: (name) => `${name} is in. Log your first interaction to start their rhythm.`,
+
+  // ---- v2.1 (section 10): org autocomplete ----
+  orgNoMatches: "No matches, keep typing to add a new one.",
+  orgMatchCount: (n) => `${n} organization${n === 1 ? "" : "s"} match.`,
+
+  // ---- v2.1 (D1, section 11): "What are Support Ranks?" explainer ----
+  rankExplainerLinkLabel: "What are Support Ranks?",
+  rankExplainerIntro: "Think of a support rank like how warm a working relationship feels, boiled down to a single letter. E is brand new or ended. S is one you have really invested in. Most of your partners will sit somewhere in the middle, and that is exactly right.",
+  rankExplainerUpHeading: "How a rank goes up",
+  rankExplainerUpBody: "Every time you log an interaction, that relationship earns a little progress. Staying in touch on a good rhythm (not too late) earns a bit extra. Those touches add up and the bar fills toward the next letter.",
+  rankExplainerStartHeading: "Where a rank starts",
+  rankExplainerStartBody: "When you add a partner you tell Throughline how close you already are (New, Warming, Established, Dormant). That sets a fair starting point, so a coworker you have known for years does not start from zero like a stranger you just met.",
+  rankExplainerEaseHeading: "How a rank eases back",
+  rankExplainerEaseBody: "If a partner goes quiet, their rank can ease back down a little. Here is the important part: silence WITHIN your rhythm costs you nothing. Every partner has their own pace, and a close daily coworker and a once-a-quarter board member are held to different clocks. A rank only starts to slip when you have gone well past that partner's own expected check-in, and even then it eases gently, never off a cliff, and a single check-in brings it right back. (This is on purpose. Real relationships do not evaporate the moment you miss a call.)",
+  rankExplainerShortHeading: "The short version",
+  rankExplainerShortBody: "Log your interactions, keep a rhythm that fits each person, and the ranks take care of themselves. Throughline will never make you feel behind for respecting a slower relationship's pace.",
 };
