@@ -25,17 +25,22 @@ import * as activitiesRepo from "../db/activitiesRepo.js";
 import * as settingsRepo from "../db/settingsRepo.js";
 import * as snapshotsRepo from "../db/snapshotsRepo.js";
 import * as auditRepo from "../db/auditRepo.js";
-import { backfillEventTagFromNotes, CURRENT_SCHEMA_VERSION } from "../lib/migrate.js";
+import { backfillEventTagFromNotes, SCHEMA_VERSION_2 } from "../lib/migrate.js";
 import { nowISO } from "../lib/dateUtil.js";
 
 /**
  * Idempotent: a no-op if this workspace is already at schemaVersion 2 (the
- * common case, since every fresh workspace is created at 2). Returns null
- * when nothing ran, or { contactsTouched, activitiesTouched } when it did.
+ * common case, since every fresh workspace is created at 3 now; this only
+ * fires for a genuinely pre-v2 workspace). Returns null when nothing ran, or
+ * { contactsTouched, activitiesTouched } when it did. Gated on exactly
+ * SCHEMA_VERSION_2, NOT the overall CURRENT_SCHEMA_VERSION (now 3): this
+ * module is specifically the 1->2 content-migration layer, distinct from
+ * workspaceMigrationV3.js's 2->3 layer (see src/lib/migrate.js's header for
+ * why these are three separate constants).
  */
 export function ensureWorkspaceContentMigrated(db, workspaceId, { userId = null } = {}) {
   const settings = settingsRepo.get(db, workspaceId);
-  if (!settings || settings.schemaVersion >= CURRENT_SCHEMA_VERSION) return null;
+  if (!settings || settings.schemaVersion >= SCHEMA_VERSION_2) return null;
 
   const localContacts = contactsRepo.listAll(db, workspaceId);
   const localActivities = activitiesRepo.listAll(db, workspaceId);
@@ -72,7 +77,7 @@ export function ensureWorkspaceContentMigrated(db, workspaceId, { userId = null 
         activitiesTouched += 1;
       }
     }
-    settingsRepo.markSchemaVersion(db, workspaceId, CURRENT_SCHEMA_VERSION);
+    settingsRepo.markSchemaVersion(db, workspaceId, SCHEMA_VERSION_2);
     db.exec("COMMIT");
   } catch (err) {
     db.exec("ROLLBACK");

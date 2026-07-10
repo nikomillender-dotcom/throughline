@@ -1,7 +1,13 @@
-// GET /api/bootstrap (backend-spec-v2.md section 4): hydrates the client in
-// one round trip AND runs, in order:
+// GET /api/bootstrap (backend-spec-v2.md section 4, extended by
+// backend-spec-v2.1.md section 4): hydrates the client in one round trip AND
+// runs, in order:
 //   1. the per-workspace CONTENT migration for already-stored v1 rows
 //      (services/workspaceMigration.js), if this workspace predates v2;
+//   1.5. the per-workspace CONTENT migration for already-stored v2 rows
+//      (services/workspaceMigrationV3.js, v2.1 NEW), if this workspace
+//      predates v3 (the promise carry-over onto resident activities). Runs
+//      AFTER step 1 so a genuinely ancient v1 workspace goes 1->2->3 across
+//      two sequential lazy passes in one bootstrap call.
 //   2. the first-login JSON-ingest migration if a pending import is staged
 //      (section 6), reusing the exact same merge code path as
 //      POST /api/import (services/merge.js runMerge), just with snapshotKind
@@ -17,6 +23,7 @@ import * as changeBus from "../services/changeBus.js";
 import { assertImportShape, runMerge, toWireMergeResult, CURRENT_SCHEMA_VERSION } from "../services/merge.js";
 import { seedUserNameFrom } from "../lib/migrate.js";
 import { ensureWorkspaceContentMigrated } from "../services/workspaceMigration.js";
+import { ensureWorkspaceContentMigratedV3 } from "../services/workspaceMigrationV3.js";
 import { requireAuth } from "../auth/middleware.js";
 import { sendJson, HttpError } from "../httpUtil.js";
 
@@ -26,8 +33,13 @@ export function registerBootstrapRoute(router, db) {
 
     // Step 1: bring any already-stored v1 content up to v2 shape (the
     // "Event: " backfill on rows that were never part of a JSON import).
-    // No-op for the common case (a workspace already at schemaVersion 2).
+    // No-op for the common case (a workspace already at schemaVersion 2+).
     ensureWorkspaceContentMigrated(db, workspaceId, { userId });
+
+    // Step 1.5 (v2.1 NEW): bring any already-stored v2 content up to v3
+    // shape (the promise carry-over onto resident activities). No-op for
+    // the common case (a workspace already at schemaVersion 3).
+    ensureWorkspaceContentMigratedV3(db, workspaceId, { userId });
 
     // Step 2: consume a staged first-login JSON import, if any.
     const pending = pendingImportsRepo.takePending(db, workspaceId);

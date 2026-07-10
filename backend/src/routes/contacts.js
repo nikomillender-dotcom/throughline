@@ -7,6 +7,8 @@ import * as contactsRepo from "../db/contactsRepo.js";
 import * as activitiesRepo from "../db/activitiesRepo.js";
 import * as auditRepo from "../db/auditRepo.js";
 import * as changeBus from "../services/changeBus.js";
+import { recomputePromiseProjection } from "../services/promiseProjection.js";
+import { bumpIfChanged } from "../lib/calendarSequence.js";
 import { validateContact, isValidUuid } from "../lib/validators.js";
 import { scanRecordForPII } from "../lib/piiGuard.js";
 import { nowISO } from "../lib/dateUtil.js";
@@ -69,12 +71,23 @@ export function registerContactRoutes(router, db) {
       created = true;
     } else {
       record = { ...existing, ...input, id: existing.id, createdAt: existing.createdAt, lastModified: now };
-      if (record.nextFollowUpDate !== existing.nextFollowUpDate) {
-        record.icsSequence = (existing.icsSequence || 0) + 1;
+      const bump = bumpIfChanged(existing.nextFollowUpDate, existing.icsSequence, record.nextFollowUpDate);
+      if (bump.changed) {
+        record.icsSequence = bump.icsSequence;
         record.calendarDirty = true;
       }
       created = false;
     }
+
+    // v2.1 (section 3): contact.promise/promiseDueDate are a
+    // SERVER-MAINTAINED PROJECTION from v2.1 on, no longer client-writable.
+    // Reject any direct client attempt to set them: ignore whatever the
+    // client sent and let the projection own the value (a fresh create
+    // starts empty; an update keeps whatever the projection last computed).
+    // This is the server-side echo of the v2 "assignee is data not
+    // permission" discipline.
+    record.promise = existing ? existing.promise : "";
+    record.promiseDueDate = existing ? existing.promiseDueDate : null;
 
     const problems = validateContact(record);
     if (problems.length) throw new HttpError(422, "Validation failed.", { problems });
@@ -149,6 +162,20 @@ export function registerContactRoutes(router, db) {
     const now = nowISO();
     const affectedActivityIds = activitiesRepo.activityIdsAttachedTo(db, workspaceId, params.id);
 
+    // v2.1 (section 2): "recomputes the promise projection of any affected
+    // partner". Gather every OTHER contact sharing one of these activities
+    // BEFORE the detach/delete loop mutates the join table (a partner still
+    // attached to a merely-detached activity is unaffected in practice,
+    // since the activity's own promise fields are untouched by a detach, but
+    // this is recomputed anyway per the contract, and cheaply guards any
+    // future change to the cascade that DOES mutate a shared activity).
+    const otherContactIds = new Set();
+    for (const activityId of affectedActivityIds) {
+      for (const cid of activitiesRepo.listContactIds(db, workspaceId, activityId)) {
+        if (cid !== params.id) otherContactIds.add(cid);
+      }
+    }
+
     let activitiesDetached = 0;
     let activitiesDeleted = 0;
 
@@ -169,6 +196,9 @@ export function registerContactRoutes(router, db) {
         }
       }
       contactsRepo.remove(db, workspaceId, params.id);
+      for (const cid of otherContactIds) {
+        recomputePromiseProjection(db, workspaceId, cid);
+      }
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");
