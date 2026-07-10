@@ -54,15 +54,20 @@ async function main() {
   await page.evaluate(() => document.querySelector("input[name='f-prong'][value='community']").click());
   await page.waitForSelector("#f-next-date");
   await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
   await shot(page, "320-04-partners.png");
 
-  await page.goto(BASE + "/index.html#/capture", { waitUntil: "networkidle0" });
-  await shot(page, "320-05-quick-capture.png");
+  // v2: #/capture is retired; the Add pop-menu replaces it (section 1.3).
+  await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
+  await page.click("#add-tab-btn");
+  await page.waitForSelector("#add-menu:not([hidden])");
+  await shot(page, "320-05-add-menu.png");
+  await page.keyboard.press("Escape");
 
-  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
-  await shot(page, "320-06-more.png");
+  // v2: More -> Settings (section 8).
+  await page.goto(BASE + "/index.html#/settings", { waitUntil: "networkidle0" });
+  await shot(page, "320-06-settings.png");
 
   await page.goto(BASE + "/index.html#/log", { waitUntil: "networkidle0" });
   await shot(page, "320-07-log.png");
@@ -101,8 +106,9 @@ async function main() {
   const promiseDateStr = localDateStr(promiseDate);
   await page2.evaluate((v) => { document.getElementById("f-promise-date").value = v; }, promiseDateStr);
   await page2.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
+  // v2: the standalone promise field moved into the event fieldset (section 6).
   await page2.type("#f-promise", "Send partnership materials");
-  await page2.click("#partner-form button[type=submit]");
+  await page2.click("#save-btn");
   await page2.waitForFunction(() => location.hash === "#/partners");
   console.log("INV-6 test partner created with promiseDueDate:", promiseDateStr);
 
@@ -116,8 +122,12 @@ async function main() {
   const liveRegion = await page2.$eval("#live-region", (el) => el.textContent);
   console.log("After triage Log with promise: live region says:", liveRegion);
 
+  // v2: a row tap now opens the character card, not the edit form (section
+  // 3.1); go straight to the edit route to inspect the post-triage fields.
   await page2.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
-  await page2.click(".partner-row");
+  await page2.waitForSelector(".partner-row[data-open]");
+  const promiseContactId = await page2.$eval(".partner-row[data-open]", (el) => el.dataset.open);
+  await page2.goto(BASE + `/index.html#/partners/${promiseContactId}/edit`, { waitUntil: "networkidle0" });
   await page2.waitForSelector("#partner-form");
   const nextDate = await page2.$eval("#f-next-date", (el) => el.value);
   console.log("Next follow-up date after triage:", nextDate, "expected (promise):", promiseDateStr);
@@ -135,8 +145,8 @@ async function main() {
   const piiWarning = await page2.$eval("#promise-warning", (el) => ({ hidden: el.hidden, text: el.textContent }));
   console.log("PII guard triggered:", piiWarning);
 
-  // Wipe flow
-  await page2.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  // Wipe flow (v2: Data page lives at #/settings/data, section 8)
+  await page2.goto(BASE + "/index.html#/settings/data", { waitUntil: "networkidle0" });
   await page2.click("#clear-all-btn");
   await page2.waitForSelector("#clear-dialog[open]");
   const eraseDisabled = await page2.$eval("#erase-confirm-btn", (el) => el.disabled);

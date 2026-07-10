@@ -2,7 +2,14 @@
 // for the shell. There is no remote data in this demo (data lives in the
 // DataStore mock), so this file never fetches a remote origin. Bump
 // CACHE_NAME on every shipped change so activate() clears the old shell.
-const CACHE_NAME = "throughline-shell-v1";
+//
+// v2 (frontend-spec-v2.md section 13.6, Frederick pre-flag BLOCKER 2): the
+// delta adds ~18 files and deletes 2 (quickCapture.js, more.js). cache.addAll
+// is atomic, so leaving a deleted file in this list would fail the WHOLE
+// install and kill offline entirely; leaving CACHE_NAME unbumped would serve
+// a half-upgraded app (new screens on the old router/adapter). Both are
+// handled below.
+const CACHE_NAME = "throughline-shell-v3";
 
 const SHELL_FILES = [
   "./",
@@ -20,13 +27,27 @@ const SHELL_FILES = [
   "./src/ui/components/announcer.js",
   "./src/ui/components/icons.js",
   "./src/ui/components/nav.js",
+  "./src/ui/components/addMenu.js",
+  "./src/ui/components/pressMenu.js",
+  "./src/ui/components/confirmDialog.js",
   "./src/ui/views/today.js",
   "./src/ui/views/partners.js",
   "./src/ui/views/partnerForm.js",
-  "./src/ui/views/quickCapture.js",
+  "./src/ui/views/partnerCard.js",
+  "./src/ui/views/interactionForm.js",
+  "./src/ui/views/activityForm.js",
+  "./src/ui/views/activityNote.js",
   "./src/ui/views/log.js",
-  "./src/ui/views/more.js",
   "./src/ui/views/onboarding.js",
+  "./src/ui/views/settings/landing.js",
+  "./src/ui/views/settings/backup.js",
+  "./src/ui/views/settings/calendar.js",
+  "./src/ui/views/settings/name.js",
+  "./src/ui/views/settings/rhythm.js",
+  "./src/ui/views/settings/install.js",
+  "./src/ui/views/settings/data.js",
+  "./src/ui/views/settings/about.js",
+  "./src/ui/views/settings/_shared.js",
   "./src/store/dateUtil.js",
   "./src/store/quarterUtil.js",
   "./src/store/uuid.js",
@@ -35,7 +56,11 @@ const SHELL_FILES = [
   "./src/store/actionText.js",
   "./src/store/icsBuilder.js",
   "./src/store/validators.js",
+  "./src/store/migrate.js",
+  "./src/store/supportRank.js",
   "./src/store/localStorageDataStore.js",
+  "./src/store/httpDataStore.js",
+  "./src/store/config.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/maskable-512.png",

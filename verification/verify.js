@@ -68,7 +68,7 @@ async function main() {
   await page.click('input[name="f-prong"][value="community"]');
   const overdueDate = localDateStrOffset(-3);
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, overdueDate);
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
   await shot(page, "03-partners-after-add.png");
   log("Partner added OK");
@@ -80,7 +80,7 @@ async function main() {
   await page.click('input[name="f-prong"][value="school"]');
   const todayStr2 = localDateStr();
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, todayStr2);
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
 
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
@@ -88,7 +88,7 @@ async function main() {
   await page.type("#f-org", "Acme Staffing");
   await page.click('input[name="f-prong"][value="employer"]');
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, todayStr2);
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
 
   // ---- Today: triage queue with 3 cards ----
@@ -135,33 +135,39 @@ async function main() {
   }
   await shot(page, "06-today-after-triage.png");
 
-  // ---- Quick capture with carry-forward tag ----
-  await page.goto(BASE + "/index.html#/capture", { waitUntil: "networkidle0" });
-  await page.type("#qc-tag", "State Fair 2026");
-  await page.type("#qc-org", "Region 10 ESC");
-  await page.type("#qc-name", "Jordan Lee");
-  await page.click('input[name="qc-prong"][value="school"]');
-  await shot(page, "07-quick-capture.png");
-  await page.click("#qc-save-another");
-  await page.waitForFunction(() => document.querySelector("#qc-org").value === "");
-  const tagCarried = await page.$eval("#qc-tag", (el) => el.value);
-  const prongCarried = await page.$eval('input[name="qc-prong"]:checked', (el) => el.value);
-  log("Carry-forward tag:", tagCarried, "prong:", prongCarried);
-  await shot(page, "08-quick-capture-carried.png");
+  // ---- v2: the consolidated partner form's save-and-add-another, with
+  // event-tag + prong carry-forward (the old quick-capture loop, now living
+  // in partnerForm.js, section 6). #/capture is retired.
+  await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
+  await page.type("#f-event-tag", "State Fair 2026");
+  await page.type("#f-org", "Region 10 ESC");
+  await page.type("#f-contact-name", "Jordan Lee");
+  await page.click('input[name="f-prong"][value="school"]');
+  await shot(page, "07-partner-form-add-another.png");
+  await page.click("#save-and-add-another");
+  await page.waitForFunction(() => document.querySelector("#f-org").value === "");
+  const tagCarried = await page.$eval("#f-event-tag", (el) => el.value);
+  const prongCarried = await page.$eval('input[name="f-prong"]:checked', (el) => el.value);
+  log("Carry-forward event tag:", tagCarried, "prong:", prongCarried);
+  await shot(page, "08-partner-form-carried.png");
 
   // ---- .ics download check (intercept download via CDP) ----
+  // v2: Calendar lives at #/settings/calendar now (More -> Settings, section 8).
   const client = await page.target().createCDPSession();
   await client.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: OUT });
-  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  await page.goto(BASE + "/index.html#/settings/calendar", { waitUntil: "networkidle0" });
   await page.click("#export-ics");
   await new Promise((r) => setTimeout(r, 600));
   await page.click("#export-weekly-ics");
   await new Promise((r) => setTimeout(r, 600));
 
   // ---- JSON export ----
+  // v2: Backup lives at #/settings/backup now.
+  await page.goto(BASE + "/index.html#/settings/backup", { waitUntil: "networkidle0" });
   await page.click("#export-backup");
   await new Promise((r) => setTimeout(r, 600));
-  await shot(page, "09-more-backup.png");
+  await shot(page, "09-settings-backup.png");
 
   const downloaded = fs.readdirSync(OUT).filter((f) => !f.endsWith(".png"));
   log("Downloaded files:", downloaded);

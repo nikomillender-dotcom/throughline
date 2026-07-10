@@ -17,10 +17,34 @@ export const STAGE_LABELS = {
   dormant: "Dormant",
 };
 
+// v2: dormant. Assignee is no longer surfaced anywhere (no picker, no owner
+// filter, no N/L mark); kept only as a closed set so v1 data stays valid
+// (contract). migrate.js has its own small local display-name map for the
+// one-time currentUser -> userName seed; this export is not wired to it.
+// Do not build UI on this.
 export const ASSIGNEE_LABELS = {
   niko: "Niko",
   lokeya: "Lokeya",
 };
+
+// v2 NEW (section 7.1): "groundwork" stays the stored value everywhere;
+// this is ONLY a display label map, e.g. in the Log create-form <select>
+// and the status chips. Never rename the enum itself.
+export const ACTIVITY_STATUS_LABELS = {
+  completed: "Completed",
+  groundwork: "Planning",
+};
+
+export const SORT_OPTIONS = [
+  { value: "dueDate", label: "Follow-up date (default)" },
+  { value: "az", label: "A to Z" },
+  { value: "org", label: "By organization" },
+  { value: "event", label: "Event met at" },
+  { value: "leastInteracted", label: "Least interacted" },
+  { value: "mostInteracted", label: "Most interacted" },
+  { value: "mostRecentInteraction", label: "Most recent interaction" },
+  { value: "oldestConnection", label: "Oldest connection to newest" },
+];
 
 export const WEEKDAY_OPTIONS = [
   { value: "MO", label: "Monday" },

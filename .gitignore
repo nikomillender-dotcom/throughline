@@ -2,3 +2,9 @@ node_modules/
 package-lock.json
 verification/out/
 *.log
+
+# The backend (Hubert, Coding Wing) has one real, intentional runtime
+# dependency (argon2, per backend-spec.md section 8.4); its lock file is
+# committed for reproducible installs, unlike the front end's zero-dep
+# scratch installs above.
+!backend/package-lock.json

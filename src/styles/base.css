@@ -115,6 +115,23 @@ main#app-main {
   padding-bottom: calc(112px + var(--safe-bottom));
 }
 
+/* v2 finding (a recurrence of the v1 Lesson 1 class of bug, found while
+   verifying the new longer forms, e.g. activityForm.js's partner picker):
+   padding-bottom alone only helps an ORGANIC human scroll, which naturally
+   keeps going past the reserved blank space. Native scrollIntoView/focus
+   auto-scroll (used by Tab-key focus, and by any "scroll this element into
+   view" call) only aligns the target's edge with the raw viewport bounds;
+   it does not know the fixed tab bar covers the last ~90px of that viewport,
+   so it can land a focused/clicked control EXACTLY under the tab bar even
+   though the padding "clearance" technically exists below it in the
+   document. scroll-margin-bottom fixes this at the source: it tells the
+   browser's own scroll-into-view behavior to stop short by the same margin,
+   so a keyboard Tab, a screen reader's focus, AND a script-driven click all
+   land clear of the tab bar, not just a slow human thumb-scroll. */
+button, a, input, select, textarea, [tabindex] {
+  scroll-margin-bottom: calc(112px + var(--safe-bottom));
+}
+
 @media (prefers-reduced-motion: reduce) {
   * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }

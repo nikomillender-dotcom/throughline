@@ -1,67 +1,43 @@
-import { PRONG_META } from "../constants.js";
-import { PRONG_ICON } from "../components/icons.js";
+// Activity Log (frontend-spec-v2.md section 7). The manual "Log an activity"
+// form moved out to its own screen (activityForm.js, section 7.6); this view
+// is list + filters only now.
+import { PRONG_META, ACTIVITY_STATUS_LABELS } from "../constants.js";
+import { PRONG_ICON, icons } from "../components/icons.js";
 import { escapeHtml } from "../dom.js";
-import { formatDisplayDate, todayStr } from "../../store/dateUtil.js";
+import { formatDisplayDate } from "../../store/dateUtil.js";
 import { quarterKeyFor, formatQuarterKey } from "../../store/quarterUtil.js";
-import { looksLikeStudentPII } from "../../store/piiGuard.js";
 import { COPY } from "../copy.js";
 
+function statusChipHTML(activity) {
+  const cls = activity.status === "completed" ? "chip--status-completed" : "chip--status-planning";
+  const label = ACTIVITY_STATUS_LABELS[activity.status] || activity.status;
+  return `<span class="chip ${cls}">${escapeHtml(label)}</span>`;
+}
+
+function prongIconOnlyHTML(prong) {
+  const label = PRONG_META[prong]?.label || prong;
+  const iconFn = PRONG_ICON[prong];
+  // v2 section 7.3: icon-only in the dense Log rows, but never color-alone:
+  // the three prong glyphs are already shape-distinct, PLUS a visually-hidden
+  // text span + title give it a real accessible name.
+  return `<span class="prong-icon-only" title="${escapeHtml(label)}"><span class="visually-hidden">${escapeHtml(label)}</span>${iconFn ? iconFn() : ""}</span>`;
+}
+
 export async function mount(main, ctx) {
-  const settings = await ctx.store.getSettings();
   const all = await ctx.store.listActivities();
   const quarters = [...new Set(all.map((a) => a.quarterKey))].sort().reverse();
 
-  const state = { quarter: "all", prong: "all", preEts: "all" };
+  const state = { quarter: "all", prong: "all", preEts: "all", showArchived: false };
 
   main.innerHTML = `
-    <h1>Activity log</h1>
+    <h1>Log</h1>
     <p class="meta">This is a record of what happened. There is no report or summary here yet, just the history for later.</p>
 
-    <details class="card" id="log-form-wrap">
-      <summary style="cursor:pointer; font-weight:700;">Log an activity</summary>
-      <form id="log-form" novalidate style="margin-top: var(--sp-3)">
-        <div class="field">
-          <label for="la-title">Title</label>
-          <input type="text" id="la-title" maxlength="120" required>
-        </div>
-        <div class="field">
-          <label for="la-date">Date</label>
-          <input type="date" id="la-date" value="${todayStr()}" required>
-        </div>
-        <fieldset class="field">
-          <legend>Prong</legend>
-          <div class="segmented">
-            ${["community", "school", "employer"].map((p) => `
-              <label><input type="radio" name="la-prong" value="${p}" ${p === "community" ? "checked" : ""}> ${escapeHtml(PRONG_META[p].label)}</label>`).join("")}
-          </div>
-        </fieldset>
-        <fieldset class="field">
-          <legend>Pre-ETS</legend>
-          <div class="segmented">
-            <label><input type="radio" name="la-preets" value="yes"> Yes</label>
-            <label><input type="radio" name="la-preets" value="no" checked> No</label>
-          </div>
-        </fieldset>
-        <div class="field">
-          <label for="la-status">Status</label>
-          <select id="la-status">
-            <option value="completed">Completed</option>
-            <option value="groundwork">Groundwork</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="la-notes">Notes</label>
-          <textarea id="la-notes" maxlength="500"></textarea>
-          <p class="field__help">${escapeHtml(COPY.piiFieldHelper)}</p>
-          <p class="field__warning" id="la-notes-warning" hidden></p>
-        </div>
-        <div class="btn-row">
-          <button type="submit" class="btn btn--primary">Save activity</button>
-        </div>
-      </form>
-    </details>
+    <div class="btn-row" style="margin-bottom: var(--sp-3)">
+      <button class="btn btn--primary" id="log-activity-btn">${icons.plus()}${escapeHtml(COPY.logActivity)}</button>
+    </div>
 
-    <div class="filter-row" role="group" aria-label="Filter by quarter" style="margin-top: var(--sp-4)">
+    <div class="filter-row" role="group" aria-label="Filter by quarter">
       <button class="chip-btn" data-f="quarter" data-v="all" aria-pressed="true">All quarters</button>
       ${quarters.map((q) => `<button class="chip-btn" data-f="quarter" data-v="${q}" aria-pressed="false">${escapeHtml(formatQuarterKey(q))}</button>`).join("")}
     </div>
@@ -74,9 +50,15 @@ export async function mount(main, ctx) {
       <button class="chip-btn" data-f="preEts" data-v="yes" aria-pressed="false">Pre-ETS</button>
       <button class="chip-btn" data-f="preEts" data-v="no" aria-pressed="false">Not Pre-ETS</button>
     </div>
+    <div class="field" style="display:flex; align-items:center; gap: var(--sp-2)">
+      <input type="checkbox" id="show-archived-log" style="width:20px;height:20px;">
+      <label for="show-archived-log" style="margin:0">Show archived</label>
+    </div>
 
     <ul class="partner-list" id="log-list" style="list-style:none; padding:0; margin-top: var(--sp-3)"></ul>
   `;
+
+  main.querySelector("#log-activity-btn").addEventListener("click", () => ctx.navigate("#/activity/new"));
 
   main.querySelectorAll("[data-f]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -86,12 +68,17 @@ export async function mount(main, ctx) {
       renderList();
     });
   });
+  main.querySelector("#show-archived-log").addEventListener("change", (e) => {
+    state.showArchived = e.target.checked;
+    renderList();
+  });
 
   async function renderList() {
     const filter = {};
     if (state.quarter !== "all") filter.quarterKey = state.quarter;
     if (state.prong !== "all") filter.prong = state.prong;
     if (state.preEts !== "all") filter.preEts = state.preEts === "yes";
+    if (state.showArchived) filter.archived = true;
     const list = await ctx.store.listActivities(filter);
     const ul = main.querySelector("#log-list");
     if (list.length === 0) {
@@ -99,53 +86,27 @@ export async function mount(main, ctx) {
       return;
     }
     ul.innerHTML = list.map((a) => `
-      <li class="log-row">
-        <div class="log-row__title">${escapeHtml(a.title)}</div>
-        <div class="log-row__meta">
-          <span>${escapeHtml(formatDisplayDate(a.date))}</span>
-          <span class="chip chip--prong-${a.prong}">${PRONG_ICON[a.prong]()}${escapeHtml(PRONG_META[a.prong].label)}</span>
-          ${a.preEts ? `<span class="chip chip--muted">Pre-ETS</span>` : ""}
-          <span class="chip chip--muted">${a.status === "completed" ? "Completed" : "Groundwork"}</span>
+      <li class="log-row${a.archivedAt ? " log-row--archived" : ""}" data-activity-id="${a.id}">
+        <div class="log-row__main">
+          <div class="log-row__title">${escapeHtml(a.title)}</div>
+          <div class="log-row__meta">
+            <span>${escapeHtml(formatDisplayDate(a.date))}</span>
+            ${prongIconOnlyHTML(a.prong)}
+            ${a.preEts ? `<span class="chip chip--muted">Pre-ETS</span>` : ""}
+            ${statusChipHTML(a)}
+            ${a.archivedAt ? `<span class="chip chip--muted">Archived</span>` : ""}
+          </div>
         </div>
+        <button type="button" class="icon-btn" data-note-btn aria-label="Open note for ${escapeHtml(a.title)}">${icons.info()}</button>
       </li>`).join("");
+
+    ul.querySelectorAll("[data-note-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const row = btn.closest("[data-activity-id]");
+        ctx.navigate(`#/activity/${row.dataset.activityId}/note?return=log`);
+      });
+    });
   }
-
-  const notesField = main.querySelector("#la-notes");
-  const notesWarning = main.querySelector("#la-notes-warning");
-  notesField.addEventListener("blur", () => {
-    const flagged = looksLikeStudentPII(notesField.value);
-    notesWarning.hidden = !flagged;
-    notesWarning.textContent = flagged ? COPY.piiSoftWarning : "";
-  });
-
-  main.querySelector("#log-form").addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const title = main.querySelector("#la-title").value.trim();
-    const date = main.querySelector("#la-date").value;
-    if (!title || !date) return;
-    const prongEl = main.querySelector('input[name="la-prong"]:checked');
-    const preEtsEl = main.querySelector('input[name="la-preets"]:checked');
-    await ctx.withLocalMutation(() => ctx.store.saveActivity({
-      contactId: null,
-      date,
-      title,
-      prong: prongEl ? prongEl.value : "community",
-      deliverableCode: null,
-      preEts: preEtsEl ? preEtsEl.value === "yes" : false,
-      status: main.querySelector("#la-status").value,
-      partnerTypes: [],
-      reportParagraph: "",
-      pasteTarget: "",
-      quarterKey: quarterKeyFor(date),
-      assignee: settings.currentUser,
-      source: "manual",
-      notes: main.querySelector("#la-notes").value.trim(),
-    }));
-    ctx.announce("Activity logged.");
-    main.querySelector("#log-form-wrap").removeAttribute("open");
-    main.querySelector("#log-form").reset();
-    await mount(main, ctx);
-  });
 
   await renderList();
 }

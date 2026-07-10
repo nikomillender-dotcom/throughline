@@ -25,6 +25,9 @@ export const icons = {
   search: () => svg(`<circle cx="11" cy="11" r="7"/><path d="M20 20l-4.3-4.3"/>`),
   x: () => svg(`<path d="M6 6l12 12M18 6L6 18"/>`),
   info: () => svg(`<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.7v.1"/>`),
+  // v2 NEW (section 1.1): the Settings tab, replacing "info".
+  gear: () => svg(`<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.4M12 18.1v2.4M20.5 12h-2.4M5.9 12H3.5M17.7 6.3l-1.7 1.7M8 16l-1.7 1.7M17.7 17.7L16 16M8 8L6.3 6.3"/>`),
+  chevronDown: () => svg(`<path d="M5 9l7 7 7-7"/>`),
 };
 
 export const PRONG_ICON = {

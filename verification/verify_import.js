@@ -38,7 +38,7 @@ async function main() {
   await page.type("#f-org", "Conflict Org");
   await page.click("input[name='f-prong'][value='community']");
   await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
 
   const conflictId = await page.evaluate(async () => {
@@ -48,11 +48,13 @@ async function main() {
   });
 
   // First export: establishes a baseline file AND, once imported, lastSyncAt.
+  // v2: Backup lives at #/settings/backup now (More -> Settings, section 8).
   for (const f of fs.readdirSync(OUT)) fs.unlinkSync(path.join(OUT, f));
-  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  await page.goto(BASE + "/index.html#/settings/backup", { waitUntil: "networkidle0" });
   await page.click("#export-backup");
   await new Promise((r) => setTimeout(r, 500));
-  const baseline = JSON.parse(fs.readFileSync(path.join(OUT, fs.readdirSync(OUT)[0]), "utf-8"));
+  const baselineFile = fs.readdirSync(OUT).find((f) => f.startsWith("throughline-backup"));
+  const baseline = JSON.parse(fs.readFileSync(path.join(OUT, baselineFile), "utf-8"));
   const conflictContact = baseline.contacts.find((c) => c.org === "Conflict Org");
   console.log("Baseline contacts:", baseline.contacts.length, "conflict id:", conflictContact.id);
 
@@ -128,22 +130,27 @@ async function main() {
     lastModified: future,
   });
   // Fix 2 probe: try to smuggle a settings change through import.
-  modified.settings = { ...modified.settings, currentUser: "lokeya", alarmTime: "23:59" };
+  // v2: currentUser -> userName (section 9.4).
+  modified.settings = { ...modified.settings, userName: "Lokeya", alarmTime: "23:59" };
   const modifiedPath = path.join(OUT, "modified-import.json");
   fs.writeFileSync(modifiedPath, JSON.stringify(modified, null, 2));
 
-  const settingsBefore = await page.evaluate(() => document.querySelector('input[name="current-user"]:checked')?.value);
+  await page.goto(BASE + "/index.html#/settings/name", { waitUntil: "networkidle0" });
+  const settingsBefore = await page.evaluate(() => document.querySelector("#name-input")?.value);
 
+  await page.goto(BASE + "/index.html#/settings/backup", { waitUntil: "networkidle0" });
   const input2 = await page.$("#import-file");
   await input2.uploadFile(modifiedPath);
   await new Promise((r) => setTimeout(r, 500));
   const result2 = await page.$eval("#import-result", (el) => el.textContent.replace(/\s+/g, " ").trim());
   console.log("Second import (added + updated + needsFix):", result2);
 
-  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
-  const settingsAfter = await page.evaluate(() => document.querySelector('input[name="current-user"]:checked')?.value);
+  // v2: Name and Calendar are separate settings pages now (section 8.1).
+  await page.goto(BASE + "/index.html#/settings/name", { waitUntil: "networkidle0" });
+  const settingsAfter = await page.evaluate(() => document.querySelector("#name-input")?.value);
+  await page.goto(BASE + "/index.html#/settings/calendar", { waitUntil: "networkidle0" });
   const alarmAfter = await page.evaluate(() => document.querySelector("#alarm-time")?.value);
-  console.log("Fix 2 check: currentUser before/after import:", settingsBefore, "/", settingsAfter, "| alarmTime after:", alarmAfter);
+  console.log("Fix 2 check: userName before/after import:", settingsBefore, "/", settingsAfter, "| alarmTime after:", alarmAfter);
 
   await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   await page.type("#partner-search", "Conflict Org");

@@ -31,14 +31,16 @@ async function main() {
   await page.type("#f-org", "Shared Org");
   await page.click("input[name='f-prong'][value='employer']");
   await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
 
   for (const f of fs.readdirSync(OUT)) if (!f.endsWith(".png")) fs.unlinkSync(path.join(OUT, f));
-  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  // v2: Backup lives at #/settings/backup now (More -> Settings, section 8).
+  await page.goto(BASE + "/index.html#/settings/backup", { waitUntil: "networkidle0" });
   await page.click("#export-backup");
   await new Promise((r) => setTimeout(r, 500));
-  const baseline = JSON.parse(fs.readFileSync(path.join(OUT, fs.readdirSync(OUT)[0]), "utf-8"));
+  const baselineFile = fs.readdirSync(OUT).find((f) => f.startsWith("throughline-backup"));
+  const baseline = JSON.parse(fs.readFileSync(path.join(OUT, baselineFile), "utf-8"));
   const sharedId = baseline.contacts.find((c) => c.org === "Shared Org").id;
 
   // Establish lastSyncAt with a no-op self import.
@@ -47,13 +49,14 @@ async function main() {
   await new Promise((r) => setTimeout(r, 500));
 
   // Now edit the SAME record locally (my side changes since sync)...
-  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
-  await page.click(".partner-row");
+  // v2: a row tap opens the character card now (section 3.1); go straight
+  // to the edit route.
+  await page.goto(BASE + `/index.html#/partners/${sharedId}/edit`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.evaluate(() => { document.getElementById("f-org").value = ""; });
   await page.type("#f-org", "Shared Org (my edit)");
-  await page.click("#partner-form button[type=submit]");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.click("#save-btn");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners"));
 
   // ...and build an incoming file where the SAME record was ALSO edited since sync.
   const future = new Date(Date.now() + 120000).toISOString();
@@ -64,7 +67,7 @@ async function main() {
   const conflictPath = path.join(OUT, "conflict-import.json");
   fs.writeFileSync(conflictPath, JSON.stringify(conflictFile, null, 2));
 
-  await page.goto(BASE + "/index.html#/more", { waitUntil: "networkidle0" });
+  await page.goto(BASE + "/index.html#/settings/backup", { waitUntil: "networkidle0" });
   const inp2 = await page.$("#import-file");
   await inp2.uploadFile(conflictPath);
   await new Promise((r) => setTimeout(r, 500));

@@ -37,6 +37,14 @@ export function validateContact(c) {
   if (typeof c.org !== "string" || c.org.length < 1 || c.org.length > 120) {
     problems.push("org must be 1 to 120 characters");
   }
+  // v2: jobTitle, 0..80, optional.
+  if (c.jobTitle != null && (typeof c.jobTitle !== "string" || c.jobTitle.length > 80)) {
+    problems.push("job title must be 80 characters or fewer");
+  }
+  // v2: eventTag, 0..80, optional.
+  if (c.eventTag != null && (typeof c.eventTag !== "string" || c.eventTag.length > 80)) {
+    problems.push("event tag must be 80 characters or fewer");
+  }
   if (!PRONGS.includes(c.prong)) problems.push(`prong must be one of ${PRONGS.join(", ")}`);
   if (!STAGES.includes(c.stage)) problems.push(`stage must be one of ${STAGES.join(", ")}`);
   if (!ASSIGNEES.includes(c.assignee)) problems.push(`assignee must be one of ${ASSIGNEES.join(", ")}`);
@@ -69,6 +77,18 @@ export function validateActivity(a) {
   }
   if (!isValidDateStr(a.date)) problems.push("date must be YYYY-MM-DD");
   if (!PRONGS.includes(a.prong)) problems.push(`prong must be one of ${PRONGS.join(", ")}`);
+  // v2: contactIds replaces contactId. May be empty (a broad, unattached activity).
+  if (!Array.isArray(a.contactIds) || a.contactIds.some((id) => typeof id !== "string")) {
+    problems.push("contactIds must be an array of partner ids");
+  }
+  // v2: eventTag, 0..80, optional.
+  if (a.eventTag != null && (typeof a.eventTag !== "string" || a.eventTag.length > 80)) {
+    problems.push("event tag must be 80 characters or fewer");
+  }
+  // v2: archivedAt, null or an ISO datetime string.
+  if (a.archivedAt != null && typeof a.archivedAt !== "string") {
+    problems.push("archivedAt must be null or an ISO datetime string");
+  }
   const status = a.status || "completed";
   if (!ACTIVITY_STATUSES.includes(status)) problems.push(`status must be one of ${ACTIVITY_STATUSES.join(", ")}`);
   if (!ACTIVITY_SOURCES.includes(a.source)) problems.push(`source must be one of ${ACTIVITY_SOURCES.join(", ")}`);
@@ -77,14 +97,26 @@ export function validateActivity(a) {
   return problems;
 }
 
+/**
+ * v2: settings.userName is free text, 1..8 characters counted by CODE POINTS
+ * (contract INV-8). Use [...s].length, never s.length (which counts UTF-16
+ * units and would slice a compound emoji wrong, WATCH 9 in the pre-flag).
+ */
+export function isValidUserName(s) {
+  if (typeof s !== "string") return false;
+  const len = [...s].length;
+  return len >= 1 && len <= 8;
+}
+
 export function defaultCadenceDefaults() {
   return { new: 3, warming: 7, established: 21, dormant: 42 };
 }
 
 export function defaultSettings() {
   return {
-    schemaVersion: 1,
-    currentUser: "niko",
+    schemaVersion: 2,
+    // v2: userName replaces currentUser (Assignee -> free text, 1..8 code points).
+    userName: "You",
     lastBackupAt: null,
     lastSyncAt: null,
     cadenceDefaults: defaultCadenceDefaults(),
@@ -100,16 +132,18 @@ export function emptyContactDraft(overrides = {}) {
     id: undefined,
     org: "",
     contactName: "",
+    jobTitle: "", // v2 NEW
     email: "",
     phone: "",
     prong: "community",
     stage: "new",
+    eventTag: "", // v2 NEW
     lastContactDate: null,
     promise: "",
     promiseDueDate: null,
     nextFollowUpDate: "",
     nextActionText: "",
-    assignee: "niko",
+    assignee: "niko", // v2: dormant, never shown, always stamped "niko" on new records.
     notes: "",
     status: "active",
     archivedReason: "",
@@ -126,10 +160,11 @@ export function emptyContactDraft(overrides = {}) {
 export function emptyActivityDraft(overrides = {}) {
   return {
     id: undefined,
-    contactId: null,
+    contactIds: [], // v2 CHANGED: was contactId (string|null)
     date: "",
     title: "",
     prong: "community",
+    eventTag: "", // v2 NEW
     deliverableCode: null,
     preEts: false,
     status: "completed",
@@ -140,6 +175,7 @@ export function emptyActivityDraft(overrides = {}) {
     assignee: "niko",
     source: "manual",
     notes: "",
+    archivedAt: null, // v2 NEW
     ...overrides,
   };
 }
