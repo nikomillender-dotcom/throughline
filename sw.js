@@ -9,7 +9,13 @@
 // install and kill offline entirely; leaving CACHE_NAME unbumped would serve
 // a half-upgraded app (new screens on the old router/adapter). Both are
 // handled below.
-const CACHE_NAME = "throughline-shell-v3";
+//
+// v2.1 (frontend-spec-v2.1.md section 14): five new files this round
+// (orgAutocomplete.js, rankBadge.js, promisePrompt.js, partnerLabel.js, the
+// support-ranks settings page), NO deletions. CACHE_NAME bumps to v4 so real
+// installed users (Niko, Lokeya) upgrade cleanly instead of running the new
+// router/screens against a stale cached shell.
+const CACHE_NAME = "throughline-shell-v4";
 
 const SHELL_FILES = [
   "./",
@@ -24,12 +30,16 @@ const SHELL_FILES = [
   "./src/ui/constants.js",
   "./src/ui/copy.js",
   "./src/ui/dom.js",
+  "./src/ui/partnerLabel.js",
   "./src/ui/components/announcer.js",
   "./src/ui/components/icons.js",
   "./src/ui/components/nav.js",
   "./src/ui/components/addMenu.js",
   "./src/ui/components/pressMenu.js",
   "./src/ui/components/confirmDialog.js",
+  "./src/ui/components/rankBadge.js",
+  "./src/ui/components/orgAutocomplete.js",
+  "./src/ui/components/promisePrompt.js",
   "./src/ui/views/today.js",
   "./src/ui/views/partners.js",
   "./src/ui/views/partnerForm.js",
@@ -44,6 +54,7 @@ const SHELL_FILES = [
   "./src/ui/views/settings/calendar.js",
   "./src/ui/views/settings/name.js",
   "./src/ui/views/settings/rhythm.js",
+  "./src/ui/views/settings/supportRanks.js",
   "./src/ui/views/settings/install.js",
   "./src/ui/views/settings/data.js",
   "./src/ui/views/settings/about.js",
