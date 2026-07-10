@@ -225,8 +225,12 @@ async function testClientMigration() {
     return JSON.parse(localStorage.getItem("throughline:v1:store"));
   });
 
-  assert(migrated.schemaVersion === 2, "schemaVersion bumped to 2");
-  assert(migrated.settings.schemaVersion === 2, "settings.schemaVersion bumped to 2");
+  // v2.1: the live client boot now chains 1->2->3 in one pass (section 13),
+  // so a v1 seed lands on schemaVersion 3, not 2. The ISOLATED migrate1to2()
+  // function (tested separately below, "Backend: schemaVersion bumped to
+  // 2") still correctly stops at 2; only the live-boot chain differs.
+  assert(migrated.schemaVersion === 3, "schemaVersion chained to 3 (v2.1's 1->2->3 boot chain)");
+  assert(migrated.settings.schemaVersion === 3, "settings.schemaVersion chained to 3");
   assert(migrated.settings.userName === "Lokeya", "currentUser 'lokeya' seeded to userName 'Lokeya'");
   assert(migrated.settings.currentUser === undefined, "currentUser key removed");
 
@@ -294,7 +298,7 @@ async function testClientMigration() {
   const restored = await page.evaluate(() => {
     return JSON.parse(localStorage.getItem("throughline:v1:store"));
   });
-  assert(restored.schemaVersion === 2, "After snapshot restore + re-boot: re-migrated to v2");
+  assert(restored.schemaVersion === 3, "After snapshot restore + re-boot: re-migrated to v3 (v2.1 chain)");
   const restoredA = restored.contacts.find(c => c.id === "aaaa1111-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
   assert(restoredA.eventTag === "State Fair 2026", "After restore: Contact A eventTag still correct");
   const restoredB = restored.contacts.find(c => c.id === "bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb");

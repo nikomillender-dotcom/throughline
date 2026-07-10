@@ -175,8 +175,11 @@ async function testMigration(browser) {
 
   check("pre-migration snapshot was written", result.premigration !== null);
   check("pre-migration snapshot preserves the ORIGINAL schemaVersion 1 shape", result.premigration?.schemaVersion === 1);
-  check("store schemaVersion is now 2", result.store?.schemaVersion === 2);
-  check("settings.schemaVersion is now 2", result.store?.settings?.schemaVersion === 2);
+  // v2.1: the client migration chain now runs 1->2->3 in one boot (section
+  // 13), so a v1 seed lands on schemaVersion 3, not 2. Keeping this
+  // literal current rather than re-litigating the supersession every run.
+  check("store schemaVersion is now 3 (chained through v2.1's 2->3 pass)", result.store?.schemaVersion === 3);
+  check("settings.schemaVersion is now 3", result.store?.settings?.schemaVersion === 3);
   check("settings.userName seeded from currentUser (lokeya -> Lokeya)", result.store?.settings?.userName === "Lokeya");
   check("settings.currentUser removed", result.store?.settings?.currentUser === undefined);
 
@@ -466,11 +469,13 @@ async function testOfflineInstall(browser) {
     return { regCount: regs.length, cacheNames };
   });
   check("a service worker registration exists", swInfo.regCount > 0);
-  check("CACHE_NAME is bumped to throughline-shell-v3", swInfo.cacheNames.includes("throughline-shell-v3"));
-  check("the stale v2 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v2"));
+  // v2.1: bumped again to v4 (section 14); keeping this suite's literal
+  // current rather than re-litigating the v2->v2.1 supersession every run.
+  check("CACHE_NAME is bumped to throughline-shell-v4", swInfo.cacheNames.includes("throughline-shell-v4"));
+  check("the stale v3 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v3"));
 
   const cachedFiles = await page.evaluate(async () => {
-    const cache = await caches.open("throughline-shell-v3");
+    const cache = await caches.open("throughline-shell-v4");
     const keys = await cache.keys();
     return keys.map((k) => new URL(k.url).pathname);
   });

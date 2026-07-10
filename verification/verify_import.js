@@ -33,13 +33,15 @@ async function main() {
   await page.waitForFunction(() => location.hash === "#/today");
 
   // One partner to seed the store, and to later become the "conflict" record.
+  // v2.1: create-form has no next-date field (E1 slimming, auto-suggested),
+  // and plain Save now lands on the CARD, not the list (E3 supersession).
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Conflict Org");
   await page.click("input[name='f-prong'][value='community']");
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
+  await page.evaluate(() => document.getElementById("save-btn").scrollIntoView({ block: "center" }));
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => /^#\/partners\/[^/]+\?nudge=1$/.test(location.hash));
 
   const conflictId = await page.evaluate(async () => {
     // Reach into the page's own module graph is not possible from outside,
@@ -152,13 +154,15 @@ async function main() {
   const alarmAfter = await page.evaluate(() => document.querySelector("#alarm-time")?.value);
   console.log("Fix 2 check: userName before/after import:", settingsBefore, "/", settingsAfter, "| alarmTime after:", alarmAfter);
 
+  // v2.1 B3: the row's primary line is now the NAME (.partner-row__name),
+  // person-first; org moved to the muted meta line.
   await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   await page.type("#partner-search", "Conflict Org");
   await new Promise((r) => setTimeout(r, 300));
-  const rowText = await page.$eval(".partner-row__org", (el) => el.textContent).catch(() => "(not found)");
+  const rowText = await page.$eval(".partner-row__name", (el) => el.textContent).catch(() => "(not found)");
   console.log("Conflict Org row after import (should be updated, no local edits since sync):", rowText);
 
-  const brandNewFound = await page.$$eval(".partner-row__org", (els) => els.map((e) => e.textContent)).catch(() => []);
+  const brandNewFound = await page.$$eval(".partner-row__name", (els) => els.map((e) => e.textContent)).catch(() => []);
   console.log("Rows matching search:", brandNewFound);
 
   await browser.close();

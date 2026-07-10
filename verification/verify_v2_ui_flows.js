@@ -75,14 +75,27 @@ async function testPromiseTruncation(browser) {
   const longPromise = "Send them the full partnership packet with all five attachments by Friday";
   check("fixture promise is longer than the 35-char truncation threshold", longPromise.length > 35);
 
+  // v2.1: the promise field moved OFF the add-partner form entirely (E1
+  // slimming) and onto the interaction that makes it (C1 fix). Seed it the
+  // NEW way: create the partner plain, then log an interaction with the
+  // promise + a past due date (which the promise projection pins as the
+  // effective nextFollowUpDate, INV-6, landing this partner in Today's
+  // overdue triage queue exactly like the old direct-field seed did).
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Truncation Test Org");
   await page.click("input[name='f-prong'][value='community']");
-  await page.type("#f-promise", longPromise);
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStrOffset(-1));
   await clickClear(page, "#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => /^#\/partners\/[^/]+\?nudge=1$/.test(location.hash));
+  const newPartnerHash = await page.evaluate(() => location.hash);
+  const truncContactId = newPartnerHash.match(/#\/partners\/([^/?]+)/)[1];
+
+  await page.goto(BASE + `/index.html#/interaction/new?contactId=${truncContactId}`, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#ia-form");
+  await page.type("#ia-promise", longPromise);
+  await page.evaluate((v) => { document.getElementById("ia-promise-date").value = v; }, localDateStrOffset(-1));
+  await clickClear(page, '#ia-form button[type="submit"]');
+  await page.waitForFunction((id) => location.hash === `#/partners/${id}`, {}, truncContactId);
 
   await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
   await page.waitForSelector(".triage-queue li");
@@ -240,16 +253,18 @@ async function testCardDeleteFollowUp(browser) {
   const page = await freshPage(browser);
   await clearAndBoot(page);
 
+  // v2.1: create-form has no next-date field anymore (E1 slimming, an
+  // auto-suggested date is always used), and plain Save now lands on the
+  // new partner's CARD (E3 supersession of the v2 "-> list" ruling), not
+  // the list.
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Delete Follow-up Org");
   await page.click("input[name='f-prong'][value='community']");
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
   await clickClear(page, "#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
-
-  await page.waitForSelector(".partner-row-item [data-open]");
-  const contactId = await page.$eval(".partner-row-item [data-open]", (el) => el.dataset.open);
+  await page.waitForFunction(() => /^#\/partners\/[^/]+\?nudge=1$/.test(location.hash));
+  const newHash = await page.evaluate(() => location.hash);
+  const contactId = newHash.match(/#\/partners\/([^/?]+)/)[1];
 
   // Log an interaction so the partner has an attached activity.
   await page.goto(BASE + `/index.html#/interaction/new?contactId=${contactId}`, { waitUntil: "networkidle0" });
@@ -292,14 +307,17 @@ async function testAccessibleNames(browser) {
   const page = await freshPage(browser);
   await clearAndBoot(page);
 
+  // v2.1: create-form has no next-date field (E1), Save lands on the card
+  // (E3), so navigate to the Partners LIST explicitly to test the ROW
+  // press-menu specifically (the card has its own, separate press-menu).
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "A11y Spot Org");
   await page.click("input[name='f-prong'][value='school']");
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
   await clickClear(page, "#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => /^#\/partners\/[^/]+\?nudge=1$/.test(location.hash));
 
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   await page.waitForSelector(".press-btn");
   const pressBtnLabel = await page.$eval(".press-btn", (el) => el.getAttribute("aria-label"));
   check("row press-button accessible name names the org (section 3.2)", pressBtnLabel === "Actions for A11y Spot Org");
@@ -309,7 +327,8 @@ async function testAccessibleNames(browser) {
   await page.click(".press-btn");
   await page.waitForSelector(".press-menu:not([hidden])");
   const menuItems = await page.$$eval(".press-menu [role=menuitem]", (els) => els.map((e) => e.textContent.trim()));
-  check("row press-menu offers View / Edit / History (section 3.2)", JSON.stringify(menuItems) === JSON.stringify(["View", "Edit", "History"]));
+  // v2.1 B1: the row press-menu gains a fourth item, "Log an interaction".
+  check("row press-menu offers View / Edit / History / Log an interaction (v2.1 B1)", JSON.stringify(menuItems) === JSON.stringify(["View", "Edit", "History", "Log an interaction"]));
 
   // Prong icon-only chip in the Log: shape + accessible name, never color-alone.
   await page.evaluate(() => { document.body.click(); }); // close the popover
