@@ -32,24 +32,26 @@
 import { newId } from "./uuid.js";
 import { todayStr } from "./dateUtil.js";
 import { quarterKeyFor } from "./quarterUtil.js";
-import { migrate1to2, needsMigration } from "./migrate.js";
+import { migrate1to2, needsMigration, migrate2to3, needsMigration2to3, projectPromise } from "./migrate.js";
 import {
   ValidationError,
   validateContact,
   validateActivity,
   defaultSettings,
+  coercePromiseFields,
   PRONGS,
   ASSIGNEES,
   STAGES,
 } from "./validators.js";
 
-// Storage key is unchanged across the v1 -> v2 upgrade: migration happens
-// IN PLACE under the same key (section 13), it does not move the data.
+// Storage key is unchanged across the v1 -> v2 -> v3 upgrades: migration
+// happens IN PLACE under the same key (section 13), it does not move the data.
 const STORAGE_KEY = "throughline:v1:store";
-// Frederick pre-flag BLOCKER 1: a one-time pre-migration snapshot, written
-// ONCE, only when an actual v1 -> v2 upgrade is about to run, so a bad
-// upgrade on real trial data is recoverable and not lost forever. This
-// migration is one-way and (unlike importAll) has no other undo path.
+// Frederick pre-flag BLOCKER 1 (v2), reused for v2.1 (section 13): a
+// one-time pre-migration snapshot, written ONCE, only when an actual
+// upgrade (1->2 and/or 2->3) is about to run, so a bad upgrade on real
+// trial data is recoverable and not lost forever. Both migration passes are
+// one-way and (unlike importAll) have no other undo path.
 const PREMIGRATION_KEY = "throughline:premigration:v1";
 
 function nowISO() {
@@ -59,7 +61,7 @@ function nowISO() {
 function emptyState() {
   return {
     app: "throughline",
-    schemaVersion: 2,
+    schemaVersion: 3, // v2.1
     settings: defaultSettings(),
     contacts: [],
     activities: [],
@@ -68,17 +70,35 @@ function emptyState() {
   };
 }
 
+/** Chain migrate1to2 then migrate2to3, each only if still needed (idempotent). */
+function migrateToLatest(shaped) {
+  let s = shaped;
+  if (needsMigration(s)) s = migrate1to2(s);
+  if (needsMigration2to3(s)) s = migrate2to3(s);
+  return s;
+}
+
 function deepClone(obj) {
   return JSON.parse(JSON.stringify(obj));
 }
 
-/** Shallow field-diff for two contact/activity records, curated to the fields the UI needs. */
+/**
+ * Shallow field-diff for two contact/activity records, curated to the fields
+ * the UI needs. v2.1: "promise" and "promiseDueDate" are DELIBERATELY absent
+ * from CONTACT_DIFF_FIELDS. They are a maintained PROJECTION (contract INV-9)
+ * recomputed from the merged activity set after every import (Frederick
+ * BLOCKER B1, importAll below); diffing/merging them here as ordinary fields
+ * would surface phantom "conflicts" from two devices' stale local
+ * projections, and whatever value briefly lands here gets overwritten by the
+ * post-merge recompute anyway. Never add them back to this list.
+ */
 const CONTACT_DIFF_FIELDS = [
   "org", "contactName", "jobTitle", "email", "phone", "prong", "stage", "eventTag",
-  "nextFollowUpDate", "promise", "promiseDueDate", "notes", "assignee", "lastContactDate",
+  "nextFollowUpDate", "notes", "assignee", "lastContactDate",
 ];
 const ACTIVITY_DIFF_FIELDS = [
   "title", "date", "prong", "status", "preEts", "notes", "assignee", "eventTag", "contactIds", "archivedAt",
+  "promise", "promiseDueDate", "promiseStatus", // v2.1 NEW: activity-level fields ARE ordinary merge fields
 ];
 
 function diffFields(mine, theirs, fieldList) {
@@ -142,16 +162,17 @@ export class LocalStorageDataStore {
             sequences: [],
             weeklyThree: [],
           };
-          if (needsMigration(shaped)) {
+          if (needsMigration(shaped) || needsMigration2to3(shaped)) {
             // Write the one-time pre-migration snapshot BEFORE touching
-            // anything (Frederick BLOCKER 1). Only fires on an actual
-            // upgrade, and only once: an already-v2 store never reaches here.
+            // anything (Frederick BLOCKER 1, v2; reused for v2.1's 2->3
+            // pass). Only fires on an actual upgrade, and only once: an
+            // already-v3 store never reaches here.
             try {
               localStorage.setItem(PREMIGRATION_KEY, raw);
             } catch {
               // Best effort; never blocks boot over a snapshot write failure.
             }
-            this._state = migrate1to2(shaped);
+            this._state = migrateToLatest(shaped);
             this._persist();
           } else {
             this._state = {
@@ -195,8 +216,8 @@ export class LocalStorageDataStore {
             sequences: [],
             weeklyThree: [],
           };
-          this._state = needsMigration(shaped)
-            ? migrate1to2(shaped)
+          this._state = (needsMigration(shaped) || needsMigration2to3(shaped))
+            ? migrateToLatest(shaped)
             : { ...shaped, settings: { ...defaultSettings(), ...shaped.settings } };
           this._notify({ type: "all" });
         } catch {
@@ -233,6 +254,39 @@ export class LocalStorageDataStore {
   subscribe(listener) {
     this._listeners.add(listener);
     return () => this._listeners.delete(listener);
+  }
+
+  /**
+   * v2.1: the ONE place that writes contact.promise / promiseDueDate
+   * (contract INV-9: "the UI never writes contact.promise/promiseDueDate
+   * directly; the adapter recomputes it"). Recomputes the soonest-due OPEN,
+   * non-archived activity-promise for one contact, reconciles
+   * nextFollowUpDate per INV-6 (a promiseDueDate, when set, IS the
+   * effective follow-up date), and bumps icsSequence/calendarDirty ONLY
+   * when the reconciled date actually changed (Frederick S3, so an
+   * already-subscribed .ics feed re-emits instead of going stale). Mutates
+   * this._state.contacts in place; caller is responsible for _persist().
+   * Returns true if the contact record changed.
+   */
+  _recomputePromiseProjection(contactId) {
+    const idx = this._state.contacts.findIndex((c) => c.id === contactId);
+    if (idx === -1) return false; // contact no longer exists (e.g. mid-delete); nothing to project onto
+    const contact = this._state.contacts[idx];
+    const { promise, promiseDueDate } = projectPromise(this._state.activities, contactId);
+    const promiseChanged = contact.promise !== promise || contact.promiseDueDate !== promiseDueDate;
+    const reconciledDate = promiseDueDate || contact.nextFollowUpDate;
+    const dateChanged = reconciledDate !== contact.nextFollowUpDate;
+    if (!promiseChanged && !dateChanged) return false;
+
+    const next = { ...contact, promise, promiseDueDate };
+    if (dateChanged) {
+      next.nextFollowUpDate = reconciledDate;
+      next.icsSequence = (contact.icsSequence || 0) + 1;
+      next.calendarDirty = true;
+    }
+    next.lastModified = nowISO();
+    this._state.contacts[idx] = next;
+    return true;
   }
 
   // ---- contacts ----
@@ -275,10 +329,20 @@ export class LocalStorageDataStore {
       ? this._state.contacts.findIndex((c) => c.id === input.id)
       : -1;
     const now = nowISO();
+    // v2.1 ("one writer" rule, S2 / contract INV-9): contact.promise and
+    // promiseDueDate are a maintained PROJECTION; this method never lets a
+    // caller set them directly, even if a stray input object still carries
+    // the keys (e.g. an un-migrated call site, or copy-pasted old code). A
+    // brand new contact always starts with no open promise; an existing
+    // contact keeps whatever _recomputePromiseProjection last computed. The
+    // projection (via saveActivity/updateActivityPromise) is the ONLY writer.
+    const { promise: _ignoredPromise, promiseDueDate: _ignoredPromiseDueDate, ...rest } = input;
 
     if (existingIdx === -1) {
       const record = {
-        ...input,
+        ...rest,
+        promise: "",
+        promiseDueDate: null,
         id: input.id || newId(),
         status: input.status || "active",
         archivedReason: input.archivedReason || "",
@@ -297,7 +361,15 @@ export class LocalStorageDataStore {
     }
 
     const old = this._state.contacts[existingIdx];
-    const merged = { ...old, ...input, id: old.id, createdAt: old.createdAt, lastModified: now };
+    const merged = {
+      ...old,
+      ...rest,
+      promise: old.promise,
+      promiseDueDate: old.promiseDueDate,
+      id: old.id,
+      createdAt: old.createdAt,
+      lastModified: now,
+    };
     if (merged.nextFollowUpDate !== old.nextFollowUpDate) {
       merged.icsSequence = (old.icsSequence || 0) + 1;
       merged.calendarDirty = true;
@@ -370,6 +442,7 @@ export class LocalStorageDataStore {
     const now = nowISO();
 
     const nextActivities = [];
+    const otherAttachedIds = new Set(); // v2.1: partners whose activity set this scrub touched
     for (const a of this._state.activities) {
       const ids = Array.isArray(a.contactIds) ? a.contactIds : [];
       if (!ids.includes(id)) {
@@ -382,10 +455,17 @@ export class LocalStorageDataStore {
       }
       // Detach, never destroy: scrub the id, keep the activity (it may still
       // belong to other partners, or the caller chose "keep them").
-      nextActivities.push({ ...a, contactIds: ids.filter((cid) => cid !== id), lastModified: now });
+      const remaining = ids.filter((cid) => cid !== id);
+      remaining.forEach((cid) => otherAttachedIds.add(cid));
+      nextActivities.push({ ...a, contactIds: remaining, lastModified: now });
     }
     this._state.activities = nextActivities;
     this._state.contacts.splice(idx, 1);
+    // v2.1 (contract deleteContact): "recomputes the promise projection of
+    // any affected partner." Scrubbing an id never changes another activity's
+    // OWN promise fields, so this is a safety no-op in practice, but it is
+    // cheap and keeps the letter of the contract honored.
+    for (const cid of otherAttachedIds) this._recomputePromiseProjection(cid);
     this._persist();
     this._notify({ type: "all" });
   }
@@ -413,10 +493,18 @@ export class LocalStorageDataStore {
     this._assertReady();
     const now = nowISO();
     const existingIdx = input.id ? this._state.activities.findIndex((a) => a.id === input.id) : -1;
+    // v2.1: default + coerce the promise fields at the write boundary
+    // (INV-9: promiseStatus !== "none" IFF promise !== ""). Callers that
+    // never mention promise fields at all (every pre-v2.1 saveActivity call
+    // site) safely default to "no promise", never to an inconsistent pair.
+    const coerced = coercePromiseFields(input.promise, input.promiseDueDate, input.promiseStatus);
 
+    let record;
+    let affectedContactIds;
     if (existingIdx === -1) {
-      const record = {
+      record = {
         ...input,
+        ...coerced,
         id: input.id || newId(),
         quarterKey: quarterKeyFor(input.date),
         createdAt: now,
@@ -425,56 +513,75 @@ export class LocalStorageDataStore {
       const problems = validateActivity(record);
       if (problems.length) throw new ValidationError(problems);
       this._state.activities.push(record);
-      this._persist();
-      this._notify({ type: "activities" });
-      return deepClone(record);
+      affectedContactIds = Array.isArray(record.contactIds) ? record.contactIds : [];
+    } else {
+      const old = this._state.activities[existingIdx];
+      record = {
+        ...old,
+        ...input,
+        ...coerced,
+        id: old.id,
+        createdAt: old.createdAt,
+        quarterKey: quarterKeyFor(input.date || old.date),
+        lastModified: now,
+      };
+      const problems = validateActivity(record);
+      if (problems.length) throw new ValidationError(problems);
+      this._state.activities[existingIdx] = record;
+      affectedContactIds = [...new Set([
+        ...(Array.isArray(old.contactIds) ? old.contactIds : []),
+        ...(Array.isArray(record.contactIds) ? record.contactIds : []),
+      ])];
     }
 
-    const old = this._state.activities[existingIdx];
-    const merged = {
-      ...old,
-      ...input,
-      id: old.id,
-      createdAt: old.createdAt,
-      quarterKey: quarterKeyFor(input.date || old.date),
-      lastModified: now,
-    };
-    const problems = validateActivity(merged);
-    if (problems.length) throw new ValidationError(problems);
-    this._state.activities[existingIdx] = merged;
+    // v2.1: after ANY promise-bearing activity write, recompute each
+    // attached partner's promise projection + INV-6 nextFollowUpDate, in the
+    // SAME transaction (flushed by the one _persist() below).
+    for (const cid of affectedContactIds) this._recomputePromiseProjection(cid);
+
     this._persist();
-    this._notify({ type: "activities" });
-    return deepClone(merged);
+    this._notify({ type: "all" }); // both an activity AND (possibly) contacts changed
+    return deepClone(record);
   }
 
-  /** v2 NEW: sets archivedAt = now. Does not touch status (completed/groundwork). */
+  /** v2 NEW: sets archivedAt = now. Does not touch status (completed/groundwork).
+   *  v2.1: archived open promises leave the projection, so recompute affected partners. */
   async archiveActivity(id) {
     this._assertReady();
     const idx = this._state.activities.findIndex((a) => a.id === id);
     if (idx === -1) throw new Error("Activity not found.");
-    this._state.activities[idx] = { ...this._state.activities[idx], archivedAt: nowISO(), lastModified: nowISO() };
+    const activity = this._state.activities[idx];
+    this._state.activities[idx] = { ...activity, archivedAt: nowISO(), lastModified: nowISO() };
+    const contactIds = Array.isArray(activity.contactIds) ? activity.contactIds : [];
+    for (const cid of contactIds) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: "activities" });
+    this._notify({ type: "all" });
   }
 
-  /** v2 NEW: clears archivedAt. */
+  /** v2 NEW: clears archivedAt. v2.1: recomputes affected partners' promise projection. */
   async restoreActivity(id) {
     this._assertReady();
     const idx = this._state.activities.findIndex((a) => a.id === id);
     if (idx === -1) throw new Error("Activity not found.");
-    this._state.activities[idx] = { ...this._state.activities[idx], archivedAt: null, lastModified: nowISO() };
+    const activity = this._state.activities[idx];
+    this._state.activities[idx] = { ...activity, archivedAt: null, lastModified: nowISO() };
+    const contactIds = Array.isArray(activity.contactIds) ? activity.contactIds : [];
+    for (const cid of contactIds) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: "activities" });
+    this._notify({ type: "all" });
   }
 
-  /** v2 NEW: hard delete of one activity. No cascade. */
+  /** v2 NEW: hard delete of one activity. No cascade. v2.1: recomputes affected partners' promise projection. */
   async deleteActivity(id) {
     this._assertReady();
     const idx = this._state.activities.findIndex((a) => a.id === id);
     if (idx === -1) throw new Error("Activity not found.");
+    const activity = this._state.activities[idx];
     this._state.activities.splice(idx, 1);
+    const contactIds = Array.isArray(activity.contactIds) ? activity.contactIds : [];
+    for (const cid of contactIds) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: "activities" });
+    this._notify({ type: "all" });
   }
 
   /** v2 NEW: edits the notes of an EXISTING activity in place. NEVER creates a new activity. */
@@ -488,6 +595,29 @@ export class LocalStorageDataStore {
     this._state.activities[idx] = merged;
     this._persist();
     this._notify({ type: "activities" });
+    return deepClone(merged);
+  }
+
+  /**
+   * v2.1 NEW: edits the promise fields of an EXISTING activity in place
+   * (bumps lastModified), then recomputes the partner projection + INV-6.
+   * NEVER creates. Enforces INV-9 via coercePromiseFields (S7: emptying the
+   * promise text forces promiseStatus "none" and promiseDueDate null in the
+   * SAME save, regardless of what the caller passed for those two fields).
+   */
+  async updateActivityPromise(id, promise, promiseDueDate, promiseStatus) {
+    this._assertReady();
+    const idx = this._state.activities.findIndex((a) => a.id === id);
+    if (idx === -1) throw new Error("Activity not found.");
+    const coerced = coercePromiseFields(promise, promiseDueDate, promiseStatus);
+    const merged = { ...this._state.activities[idx], ...coerced, lastModified: nowISO() };
+    const problems = validateActivity(merged);
+    if (problems.length) throw new ValidationError(problems);
+    this._state.activities[idx] = merged;
+    const contactIds = Array.isArray(merged.contactIds) ? merged.contactIds : [];
+    for (const cid of contactIds) this._recomputePromiseProjection(cid);
+    this._persist();
+    this._notify({ type: "all" });
     return deepClone(merged);
   }
 
@@ -516,7 +646,7 @@ export class LocalStorageDataStore {
     this._notify({ type: "settings" });
     return {
       app: "throughline",
-      schemaVersion: 2,
+      schemaVersion: 3, // v2.1
       exportedAt: nowISO(),
       settings: deepClone(this._state.settings),
       contacts: deepClone(this._state.contacts),
@@ -529,7 +659,7 @@ export class LocalStorageDataStore {
   _snapshotNow() {
     return {
       app: "throughline",
-      schemaVersion: 2,
+      schemaVersion: 3, // v2.1
       exportedAt: nowISO(),
       settings: deepClone(this._state.settings),
       contacts: deepClone(this._state.contacts),
@@ -610,10 +740,11 @@ export class LocalStorageDataStore {
       throw new Error("This file is missing partners or activities data.");
     }
 
-    // v2: migrate an incoming v1 file up to v2 first, same conservative
-    // eventTag backfill and contactIds reshape as the resident-store path,
-    // so an old backup from the trial still imports cleanly.
-    const upgradedFile = needsMigration(file) ? migrate1to2(file) : file;
+    // v2 / v2.1: migrate an incoming v1 or v2 file all the way up to v3
+    // first (chain), same conservative eventTag backfill, contactIds
+    // reshape, and promise carry-over as the resident-store path, so an old
+    // backup from the trial still imports cleanly.
+    const upgradedFile = migrateToLatest(file);
 
     const snapshot = this._snapshotNow();
     const snapshotFileName = `throughline-preimport-backup-${todayStr()}.json`;
@@ -648,6 +779,18 @@ export class LocalStorageDataStore {
       const idx = this._state.activities.findIndex((a) => a.id === rec.id);
       if (idx === -1) this._state.activities.push(rec);
       else this._state.activities[idx] = rec;
+    }
+
+    // Frederick BLOCKER B1 (v2.1): the promise projection is authoritative,
+    // so contact.promise/promiseDueDate must NEVER be left as whatever the
+    // ordinary-field merge above happened to apply. Recompute it for EVERY
+    // contact against the COMBINED (post-merge) activity set, IN THE SAME
+    // TRANSACTION as the merge, reconciling nextFollowUpDate per INV-6 and
+    // bumping icsSequence/calendarDirty on any date that actually changed.
+    // Recomputing ALL contacts is the safe, cheap version the contract names
+    // (frontend-spec-v2.1.md section 13, the importAll contract semantics).
+    for (const contact of this._state.contacts) {
+      this._recomputePromiseProjection(contact.id);
     }
 
     // Fix 2: settings are NOT imported. The only settings write is lastSyncAt.
@@ -697,8 +840,15 @@ export class LocalStorageDataStore {
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) list.push(incoming);
     else list[idx] = incoming;
+    // v2.1: "take theirs" can overwrite a whole record, including an
+    // activity's promise fields or a contact's stale carried-over promise
+    // value from the OTHER device. Recompute the projection so it never
+    // reflects a value the projection itself did not just compute (one
+    // writer rule, contract INV-9).
+    const affected = kind === "contact" ? [id] : (Array.isArray(incoming.contactIds) ? incoming.contactIds : []);
+    for (const cid of affected) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: kind === "contact" ? "contacts" : "activities" });
+    this._notify({ type: "all" });
   }
 
   async keepMineInstead(kind, id) {
@@ -710,8 +860,11 @@ export class LocalStorageDataStore {
     const list = kind === "contact" ? this._state.contacts : this._state.activities;
     const idx = list.findIndex((r) => r.id === id);
     if (idx !== -1) list[idx] = deepClone(mine);
+    // v2.1: same one-writer safety net as resolveImportConflict above.
+    const affected = kind === "contact" ? [id] : (Array.isArray(mine.contactIds) ? mine.contactIds : []);
+    for (const cid of affected) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: kind === "contact" ? "contacts" : "activities" });
+    this._notify({ type: "all" });
   }
 
   async undoImport() {
@@ -720,7 +873,7 @@ export class LocalStorageDataStore {
     const { snapshot } = this._lastImport;
     this._state = {
       app: "throughline",
-      schemaVersion: 2,
+      schemaVersion: 3, // v2.1
       settings: deepClone(snapshot.settings),
       contacts: deepClone(snapshot.contacts),
       activities: deepClone(snapshot.activities),

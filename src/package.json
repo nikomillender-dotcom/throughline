@@ -1,0 +1,5 @@
+{
+  "type": "module",
+  "private": true,
+  "comment": "Verification-only: lets Node's ESM loader import these files directly (via file:// URLs) for pure-logic test scripts in verification/. The browser never reads package.json, so this has ZERO effect on the shipped app; it only helps `node` resolve *.js under src/ as ES modules instead of inheriting the repo root's \"type\": \"commonjs\"."
+}

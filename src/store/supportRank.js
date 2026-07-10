@@ -33,6 +33,13 @@ export const DECAY_RATE_PER_WEEK = { new: 0.15, warming: 0.10, established: 0.06
 // established or dormant partner below D.
 export const DECAY_FLOOR_RANK = { new: "E", warming: "E", established: "D", dormant: "D" };
 
+// v2.1 (D2, frontend-spec-v2.1.md section 4): declared stage seeds a starting
+// point so a partner you already know well does not have to grind up from
+// the floor. Lands New->E, Warming->D, Established->B, Dormant->D against
+// the RANK_THRESHOLDS above. Interactions climb ABOVE the seed from there;
+// pure-derived, zero new schema, zero migration.
+export const STAGE_SEED_POINTS = { new: 0, warming: 100, established: 300, dormant: 100 };
+
 /** contact's own rhythm: a per-contact override always wins over the stage default. */
 export function effectiveCadence(contact, settings) {
   if (contact.cadenceOverrideDays != null) return contact.cadenceOverrideDays;
@@ -72,7 +79,8 @@ export function computeSupportRank(contact, attachedActivities, settings, today)
 
   // ---- Accrual (derived from history) ----
   const sorted = [...attachedActivities].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  let rawPoints = 0;
+  // v2.1 (D2): rawPoints starts from the declared-stage seed, not zero.
+  let rawPoints = STAGE_SEED_POINTS[stage] ?? 0;
   let prevDate = null;
   for (const activity of sorted) {
     rawPoints += POINTS_PER_INTERACTION;

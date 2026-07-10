@@ -20,6 +20,9 @@ export const CONTACT_STATUSES = ["active", "archived"];
 export const ACTIVITY_STATUSES = ["completed", "groundwork"];
 export const ACTIVITY_SOURCES = ["triage", "quick-capture", "manual", "sequence"];
 export const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+// v2.1 NEW: per-interaction promise state (contract PromiseStatus, INV-9:
+// "none" iff promise === "").
+export const PROMISE_STATUSES = ["none", "open", "kept", "cleared"];
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -69,6 +72,24 @@ export function validateContact(c) {
   return problems;
 }
 
+/**
+ * v2.1 (contract INV-9): promiseStatus !== "none" IFF promise !== "". This is
+ * the repair-or-reject rule from frontend-spec-v2.1.md section 13: an empty
+ * promise ALWAYS forces status "none" and date null; never accept a
+ * status/text pair that disagrees. Applied at the write boundary (below) so
+ * no caller can mint an inconsistent record even if the UI has a bug.
+ * @returns {{promise:string, promiseDueDate:string|null, promiseStatus:string}}
+ */
+export function coercePromiseFields(promise, promiseDueDate, promiseStatus) {
+  const text = typeof promise === "string" ? promise : "";
+  if (text === "") {
+    return { promise: "", promiseDueDate: null, promiseStatus: "none" };
+  }
+  const status = PROMISE_STATUSES.includes(promiseStatus) ? promiseStatus : "open";
+  const finalStatus = status === "none" ? "open" : status; // non-empty text can never sit at "none"
+  return { promise: text, promiseDueDate: promiseDueDate || null, promiseStatus: finalStatus };
+}
+
 export function validateActivity(a) {
   const problems = [];
   if (!a || typeof a !== "object") return ["not an object"];
@@ -94,6 +115,27 @@ export function validateActivity(a) {
   if (!ACTIVITY_SOURCES.includes(a.source)) problems.push(`source must be one of ${ACTIVITY_SOURCES.join(", ")}`);
   if (!ASSIGNEES.includes(a.assignee)) problems.push(`assignee must be one of ${ASSIGNEES.join(", ")}`);
   if (typeof a.preEts !== "boolean") problems.push("preEts must be true or false");
+  // v2.1 NEW: promise (0..280), promiseDueDate (date or null), promiseStatus (closed set, INV-9).
+  const promise = typeof a.promise === "string" ? a.promise : "";
+  if (typeof a.promise !== "string" || a.promise.length > 280) {
+    problems.push("promise must be 280 characters or fewer");
+  }
+  if (a.promiseDueDate != null && a.promiseDueDate !== "" && !isValidDateStr(a.promiseDueDate)) {
+    problems.push("promiseDueDate must be YYYY-MM-DD or null");
+  }
+  if (!PROMISE_STATUSES.includes(a.promiseStatus)) {
+    problems.push(`promiseStatus must be one of ${PROMISE_STATUSES.join(", ")}`);
+  } else {
+    // INV-9: promiseStatus !== "none" IFF promise !== "". Reject rather than
+    // silently repair here (the write boundary in the adapter is the one
+    // place allowed to auto-coerce via coercePromiseFields; a record that
+    // reaches this validator already inconsistent is a bug upstream).
+    const hasText = promise !== "";
+    const hasStatus = a.promiseStatus !== "none";
+    if (hasText !== hasStatus) {
+      problems.push("promiseStatus must be \"none\" if and only if promise is empty (INV-9)");
+    }
+  }
   return problems;
 }
 
@@ -114,7 +156,7 @@ export function defaultCadenceDefaults() {
 
 export function defaultSettings() {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3, // v2.1
     // v2: userName replaces currentUser (Assignee -> free text, 1..8 code points).
     userName: "You",
     lastBackupAt: null,
@@ -175,6 +217,9 @@ export function emptyActivityDraft(overrides = {}) {
     assignee: "niko",
     source: "manual",
     notes: "",
+    promise: "", // v2.1 NEW
+    promiseDueDate: null, // v2.1 NEW
+    promiseStatus: "none", // v2.1 NEW
     archivedAt: null, // v2 NEW
     ...overrides,
   };
