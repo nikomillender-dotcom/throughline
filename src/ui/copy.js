@@ -22,7 +22,8 @@ export const COPY = {
   dropReasons: ["No longer a fit", "Wrong contact", "Duplicate", "Handed off", "Other"],
   droppedToast: "Dropped and archived. You can restore it from Partners.",
   dormantCardLine: (org) => `It has been a while with ${org}.`,
-  todayEmptyTitle: "You are all caught up. Nice work.",
+  // v2 (section 2.1): a single line, contraction, no trailing period (Niko's exact words).
+  todayEmptyTitle: "You're all caught up",
   todayEmptyNextUp: (name, org, dateDisplay) => `Next up: ${name} at ${org}, ${dateDisplay}.`,
   quickCaptureHint: "Just met someone? Get them down before you forget. 30 seconds.",
   quickCaptureNextDatePreview: (dateDisplay, relative) => `First follow-up: ${dateDisplay} (${relative}).`,
@@ -41,12 +42,32 @@ export const COPY = {
   aboutDisclaimer: "Throughline is a personal follow-through tool. It is not affiliated with TWC and produces no official TWC output.",
   neverStudentDataFooter: "Throughline never stores student information.",
   addPartner: "Add a partner",
-  quickCapture: "Quick capture",
-  logAnEvent: "Log an event",
   saveAndAddAnother: "Save and add another",
   save: "Save",
   quickCaptureSavedToast: (name, dateDisplay) => `Saved. ${name}'s first follow-up is ${dateDisplay}.`,
   partnersEmptyTitle: "No partners yet. Add your first one, or capture someone you just met.",
   noPartnersFilterMatch: "No partners match these filters right now.",
   importSettingsNote: "Import brings in partners and activities only. Your own settings (who you are, reminder time, rhythm defaults) never change from someone else's file.",
+
+  // ---- v2 additions (frontend-spec-v2.md section 14) ----
+  addInteraction: "Add an interaction",
+  logActivity: "Log an activity",
+  logInteraction: "Log an interaction",
+
+  deletePartnerConfirm: "Are you sure you want to delete this partner?",
+  deleteActivityConfirm: "Are you sure you want to delete this activity?",
+  deleteActivitiesFollowUp: "Do you want to delete the activities logged with them?",
+
+  nameHelper: "This is just the name Throughline greets you with. Max 8 characters.",
+
+  // Support-rank lines: warm, never pressure. Never "you are behind."
+  rankLine: (name, rank) => `You and ${name} are at rank ${rank}.`,
+  rankSlipLine: (name, rank) => `It has been quiet with ${name}. Rank eased back to ${rank}.`,
+  rankCloseLine: (rank) => `A couple of on-time follow-ups from ${rank}.`,
+
+  noteSaved: "Note saved.",
+  activityArchivedToast: "Activity archived.",
+  activityDeletedToast: "Activity deleted.",
+  activityRestoredToast: "Activity restored from archive.",
+  partnerDeletedToast: "Partner deleted.",
 };
