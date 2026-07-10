@@ -1,19 +1,28 @@
 // THE HTTP adapter. Implements the DataStore contract from
-// integration-overview-v2.md section 3 verbatim (schemaVersion 2, 20 methods)
+// integration-overview-v2.1.md section 3 verbatim (schemaVersion 3, 21 methods)
 // by calling Hubert's API (section 4 endpoint table). This file is the ONE
 // file that uses fetch(); nothing else in the front end makes network requests.
 //
-// The formal DataStore interface covers 20 methods (init, initialized,
+// The formal DataStore interface covers 21 methods (init, initialized,
 // listContacts..wipeAll, subscribe). v2 adds: deleteContact, archiveActivity,
-// restoreActivity, deleteActivity, updateActivityNote. The four ADDITIVE
-// import-review methods from LocalStorageDataStore (undoImport,
-// keepMineInstead, resolveImportConflict, getPendingImportRecord) are also
-// implemented here. In v2, undoImport uses the atomic POST /api/import/undo
-// endpoint instead of the fragile wipe-then-replay dance.
+// restoreActivity, deleteActivity, updateActivityNote. v2.1 adds:
+// updateActivityPromise. The four ADDITIVE import-review methods from
+// LocalStorageDataStore (undoImport, keepMineInstead, resolveImportConflict,
+// getPendingImportRecord) are also implemented here. In v2, undoImport uses
+// the atomic POST /api/import/undo endpoint instead of the fragile
+// wipe-then-replay dance.
 //
 // Two out-of-contract v1 leftovers are also wired (section 5):
 //   - GET /api/migration/last-result: cached as lastMigrationResult after boot
 //   - POST /api/import/undo: used by undoImport (replaces wipe-then-replay)
+//
+// v2.1 promise projection (W6): the server is authoritative for
+// contact.promise/promiseDueDate. The SSE stream pushes the projected value;
+// the client renders it and NEVER writes it back. saveActivity,
+// archiveActivity, restoreActivity, deleteActivity, and updateActivityPromise
+// all mark self-echo as "all" (not just "activities") because the server's
+// projection recompute may also change one or more contacts in the same
+// transaction.
 //
 // Self-echo filtering (Fix A3): the SSE stream includes the caller's own
 // writes. The adapter suppresses SSE events that match a write it just
@@ -306,35 +315,40 @@ export class HttpDataStore {
   async saveActivity(input) {
     this._assertReady();
     const id = input.id || _newId();
-    this._markEcho("activities");
+    // v2.1: "all" because the server's promise-projection recompute may also
+    // change one or more contacts in the same transaction (W6).
+    this._markEcho("all");
     return this._json(`/api/activities/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(input),
     });
   }
 
-  /** v2 NEW: sets archivedAt = now. Does not touch status. */
+  /** v2 NEW: sets archivedAt = now. Does not touch status.
+   *  v2.1: recomputes affected partners' promise projection. */
   async archiveActivity(id) {
     this._assertReady();
-    this._markEcho("activities");
+    this._markEcho("all");
     await this._json(`/api/activities/${encodeURIComponent(id)}/archive`, {
       method: "POST",
     });
   }
 
-  /** v2 NEW: clears archivedAt. */
+  /** v2 NEW: clears archivedAt.
+   *  v2.1: recomputes affected partners' promise projection. */
   async restoreActivity(id) {
     this._assertReady();
-    this._markEcho("activities");
+    this._markEcho("all");
     await this._json(`/api/activities/${encodeURIComponent(id)}/restore`, {
       method: "POST",
     });
   }
 
-  /** v2 NEW: hard delete of one activity. */
+  /** v2 NEW: hard delete of one activity.
+   *  v2.1: recomputes affected partners' promise projection. */
   async deleteActivity(id) {
     this._assertReady();
-    this._markEcho("activities");
+    this._markEcho("all");
     await this._fetch(`/api/activities/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }).then((res) => {
@@ -355,6 +369,18 @@ export class HttpDataStore {
     return this._json(`/api/activities/${encodeURIComponent(id)}/note`, {
       method: "PATCH",
       body: JSON.stringify({ notes }),
+    });
+  }
+
+  /** v2.1 NEW: edits the promise fields of an EXISTING activity in place
+   *  (bumps lastModified), then recomputes the partner projection + INV-6.
+   *  NEVER creates. Enforces INV-9. */
+  async updateActivityPromise(id, promise, promiseDueDate, promiseStatus) {
+    this._assertReady();
+    this._markEcho("all");
+    return this._json(`/api/activities/${encodeURIComponent(id)}/promise`, {
+      method: "PATCH",
+      body: JSON.stringify({ promise, promiseDueDate, promiseStatus }),
     });
   }
 

@@ -403,11 +403,12 @@ input[aria-invalid="true"], textarea[aria-invalid="true"] {
 }
 
 /* ---- Tab bar (mobile bottom) ---- */
+/* v2.1 fix: the tab bar is a real flex item at the bottom of #app-root,
+   not a fixed overlay, so it can never occupy the same pixels as foreground
+   content. This eliminates the short-screen tap-stealing bug (Lysithea v2.1
+   build report section 3) across all screens without per-screen workarounds. */
 .tabbar {
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  flex-shrink: 0;
   display: flex;
   justify-content: space-around;
   background: var(--surface);

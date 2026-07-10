@@ -26,13 +26,13 @@ async function main() {
   await page.click("#ob-skip");
   await page.waitForFunction(() => location.hash === "#/today");
 
+  // v2.1: creation no longer has #f-next-date; plain save lands on the card
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Shared Org");
   await page.click("input[name='f-prong'][value='employer']");
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
 
   for (const f of fs.readdirSync(OUT)) if (!f.endsWith(".png")) fs.unlinkSync(path.join(OUT, f));
   // v2: Backup lives at #/settings/backup now (More -> Settings, section 8).
@@ -81,8 +81,9 @@ async function main() {
     await new Promise((r) => setTimeout(r, 300));
   }
 
+  // v2.1: row layout is person-first; .partner-row__name shows name or org
   await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
-  const orgAfter = await page.$eval(".partner-row__org", (el) => el.textContent);
+  const orgAfter = await page.$eval(".partner-row__name", (el) => el.textContent);
   console.log("Org after taking theirs:", orgAfter);
 
   await browser.close();

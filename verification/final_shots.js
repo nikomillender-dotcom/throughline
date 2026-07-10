@@ -45,17 +45,16 @@ function localDateStr(d = new Date()) {
 
   // Add a real partner with a few logged interactions so the character card
   // shows a non-trivial rank bar, then screenshot the card + the Log.
+  // v2.1: creation no longer has #f-next-date; plain save lands on the card.
   await page.type("#f-org", "Visual Grading Org");
   await page.type("#f-contact-name", "Grady Grade");
   await page.type("#f-job-title", "Program Manager");
   await page.type("#f-event-tag", "Grading Fair 2026");
   await page.click("input[name='f-prong'][value='community']");
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
 
-  await page.waitForSelector(".partner-row-item [data-open]");
-  const contactId = await page.$eval(".partner-row-item [data-open]", (el) => el.dataset.open);
+  const contactId = await page.evaluate(() => location.hash.match(/#\/partners\/([^/?]+)/)[1]);
 
   await page.goto(BASE + `/index.html#/interaction/new?contactId=${contactId}`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#ia-form:not([hidden])");

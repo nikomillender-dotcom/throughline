@@ -83,6 +83,8 @@ async function main() {
   }
 
   // Add a partner so we can hit the character card + note screens.
+  // v2.1: creation no longer has #f-next-date (E1 slimming); plain save lands
+  // on the card, not the list (E3 supersedes the v2 "new -> list" ruling).
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Smoke Test Org");
@@ -90,16 +92,15 @@ async function main() {
   await page.type("#f-job-title", "Coordinator");
   await page.type("#f-event-tag", "Smoke Fair 2026");
   await page.click('input[name="f-prong"][value="community"]');
-  await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, localDateStr());
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
   console.log("Partner saved OK (with jobTitle + eventTag)");
 
-  await page.waitForSelector(".partner-row-item [data-open]");
-  const contactHref = await page.$eval(".partner-row-item [data-open]", (el) => el.dataset.open);
+  const contactHref = await page.evaluate(() => location.hash.match(/#\/partners\/([^/?]+)/)[1]);
   await page.goto(BASE + "/index.html#/partners/" + contactHref, { waitUntil: "networkidle0" });
   await page.waitForSelector(".rank-bar");
-  const rankLetter = await page.$eval(".rank-letter", (el) => el.textContent);
+  // v2.1: rank letter is now inside the shared .rank-badge component
+  const rankLetter = await page.$eval(".rank-badge", (el) => el.textContent.trim());
   console.log("Character card loaded, rank letter:", rankLetter);
 
   await page.goto(BASE + "/index.html#/interaction/new?contactId=" + contactHref, { waitUntil: "networkidle0" });

@@ -157,7 +157,7 @@ async function main() {
   if (!h1Text.includes("Today")) fail("Expected Today screen after login");
 
   // ---- Step 3: Create a contact via the partner form (with jobTitle + eventTag) ----
-  log("\nStep 3: Create a contact via the partner form (v2: jobTitle + eventTag)...");
+  log("\nStep 3: Create a contact via the partner form (v2.1: slimmed, no #f-next-date on create)...");
   await page.goto(FRONTEND_BASE + "/index.html#/partners/new", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#partner-form", { timeout: 5000 });
 
@@ -169,12 +169,11 @@ async function main() {
   await page.click('input[name="f-prong"][value="community"]');
   // Set eventTag
   await page.type("#f-event-tag", "State Fair 2026");
-  // Set next follow-up date
+  // v2.1: creation no longer has #f-next-date; save lands on the card
   const today = localDateStr();
-  await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, today);
   // Submit (the "Save" button, not "Save and add another")
   await page.click('#save-btn');
-  await page.waitForFunction(() => location.hash === "#/partners", { timeout: 8000 });
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"), { timeout: 8000 });
   await delay(500);
 
   // Verify on server
@@ -280,6 +279,38 @@ async function main() {
   const { body: allAfter } = await api("/api/activities", sessionCookie);
   if (allAfter.length !== countBefore) fail("updateActivityNote created a new activity (count changed)");
   log("  Activity count unchanged:", allAfter.length, "(never creates).");
+
+  // ---- Step 7b (v2.1 NEW): updateActivityPromise ----
+  log("\nStep 7b: updateActivityPromise (v2.1: edits promise fields, triggers projection)...");
+  const { body: promised } = await api(`/api/activities/${act.id}/promise`, sessionCookie, {
+    method: "PATCH",
+    body: JSON.stringify({ promise: "Send the brochure by Friday", promiseDueDate: localDateStrOffset(5), promiseStatus: "open" }),
+  });
+  log("  Promise after patch:", promised.promise, "| status:", promised.promiseStatus, "| due:", promised.promiseDueDate);
+  if (promised.promise !== "Send the brochure by Friday") fail("updateActivityPromise did not persist promise text");
+  if (promised.promiseStatus !== "open") fail("updateActivityPromise did not persist promiseStatus");
+  if (promised.promiseDueDate !== localDateStrOffset(5)) fail("updateActivityPromise did not persist promiseDueDate");
+  // Verify the projection onto the contact
+  const { body: aliceAfterPromise } = await api(`/api/contacts/${alice.id}`, sessionCookie);
+  log("  Contact projection: promise =", aliceAfterPromise.promise, "| promiseDueDate =", aliceAfterPromise.promiseDueDate);
+  if (aliceAfterPromise.promise !== "Send the brochure by Friday") fail("Promise projection did not update contact.promise");
+  if (aliceAfterPromise.promiseDueDate !== localDateStrOffset(5)) fail("Promise projection did not update contact.promiseDueDate");
+  // INV-6: nextFollowUpDate pinned to promiseDueDate
+  if (aliceAfterPromise.nextFollowUpDate !== localDateStrOffset(5)) fail("INV-6: nextFollowUpDate not pinned to promiseDueDate");
+  log("  INV-6 confirmed: nextFollowUpDate pinned to promiseDueDate =", aliceAfterPromise.nextFollowUpDate);
+
+  // S7: emptying promise text forces promiseStatus to none
+  const { body: cleared } = await api(`/api/activities/${act.id}/promise`, sessionCookie, {
+    method: "PATCH",
+    body: JSON.stringify({ promise: "", promiseDueDate: null, promiseStatus: "open" }),
+  });
+  log("  After clearing promise text: status =", cleared.promiseStatus, "(expected 'none', S7/INV-9)");
+  if (cleared.promiseStatus !== "none") fail("S7: emptying promise text did not force promiseStatus to 'none'");
+  if (cleared.promiseDueDate !== null) fail("S7: emptying promise text did not clear promiseDueDate");
+  // The contact's projection should also clear
+  const { body: aliceAfterClear } = await api(`/api/contacts/${alice.id}`, sessionCookie);
+  if (aliceAfterClear.promise !== "") fail("Promise projection not cleared after promise text emptied");
+  log("  Projection cleared after promise text emptied. OK.");
 
   // ---- Step 8: archiveActivity / restoreActivity ----
   log("\nStep 8: archiveActivity / restoreActivity...");
@@ -445,13 +476,12 @@ async function main() {
   log("  Lokeya sees", beforeCount, "partners before Niko creates one.");
 
   // Niko creates a new partner (from a fresh form load)
+  // v2.1: no #f-next-date on creation; save lands on the card
   await page.evaluate(() => { window.location.hash = "#/partners/new"; });
   await delay(1000);
   await page.waitForSelector("#partner-form", { timeout: 5000 });
   await page.type("#f-org", "SSE Test Org");
   await page.click('input[name="f-prong"][value="school"]');
-  const sseDate = localDateStrOffset(3);
-  await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, sseDate);
   await page.click('#save-btn');
   await delay(1500);
   // Wait for SSE to propagate to Lokeya

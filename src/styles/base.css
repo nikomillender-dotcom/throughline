@@ -68,11 +68,26 @@ button, a, input, select, textarea {
   border: 0;
 }
 
+/* v2.1 tab-bar fix: #app-root is the outer flex container (100dvh) so the
+   tab bar is a real reserved-height layout row, never a fixed overlay that
+   can steal taps from short-screen content at zero scroll. .app-shell becomes
+   the scroll container (flex: 1, overflow-y: auto). */
+#app-root {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+#nav-wrap {
+  flex-shrink: 0;
+}
 .app-shell {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   max-width: 720px;
   margin: 0 auto;
-  min-height: 100vh;
-  min-height: 100dvh;
+  width: 100%;
   display: flex;
   flex-direction: column;
   padding-left: max(var(--sp-4), var(--safe-left));
@@ -108,28 +123,10 @@ button, a, input, select, textarea {
 main#app-main {
   flex: 1 1 auto;
   padding-top: var(--sp-3);
-  /* Clear the fixed bottom tab bar generously (SC 2.4.11: content and focus
-     must never be obscured by the sticky header or tab bar). Measured tab
-     bar height varies a little with font metrics, so this pads well past it
-     rather than tuning to a brittle exact pixel value. */
-  padding-bottom: calc(112px + var(--safe-bottom));
-}
-
-/* v2 finding (a recurrence of the v1 Lesson 1 class of bug, found while
-   verifying the new longer forms, e.g. activityForm.js's partner picker):
-   padding-bottom alone only helps an ORGANIC human scroll, which naturally
-   keeps going past the reserved blank space. Native scrollIntoView/focus
-   auto-scroll (used by Tab-key focus, and by any "scroll this element into
-   view" call) only aligns the target's edge with the raw viewport bounds;
-   it does not know the fixed tab bar covers the last ~90px of that viewport,
-   so it can land a focused/clicked control EXACTLY under the tab bar even
-   though the padding "clearance" technically exists below it in the
-   document. scroll-margin-bottom fixes this at the source: it tells the
-   browser's own scroll-into-view behavior to stop short by the same margin,
-   so a keyboard Tab, a screen reader's focus, AND a script-driven click all
-   land clear of the tab bar, not just a slow human thumb-scroll. */
-button, a, input, select, textarea, [tabindex] {
-  scroll-margin-bottom: calc(112px + var(--safe-bottom));
+  /* v2.1: the tab bar is now a real flex item (not a fixed overlay), so there
+     is no overlap to clear. A small bottom padding ensures the last element
+     never touches the tab bar's top edge. */
+  padding-bottom: var(--sp-6);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -137,7 +134,10 @@ button, a, input, select, textarea, [tabindex] {
 }
 
 @media (min-width: 860px) {
-  .app-shell { padding-left: var(--sp-6); padding-right: var(--sp-6); }
+  /* Desktop sidebar: the tab bar leaves the bottom-flex layout and becomes a
+     fixed left rail; the app-shell scrolls independently within #app-root. */
+  #app-root { flex-direction: row; }
+  .app-shell { padding-left: var(--sp-6); padding-right: var(--sp-6); margin-left: 220px; max-width: 720px; }
   .tabbar {
     position: fixed;
     left: 0;
@@ -152,7 +152,6 @@ button, a, input, select, textarea, [tabindex] {
     border-top: none;
     border-right: 1px solid var(--hairline);
   }
-  .app-shell { margin-left: 220px; max-width: 720px; }
   .tab { flex-direction: row; justify-content: flex-start; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); }
   main#app-main { padding-bottom: var(--sp-8); }
 }

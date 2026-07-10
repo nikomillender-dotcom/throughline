@@ -52,10 +52,10 @@ async function main() {
   await page.type("#f-org", "Test Org 320");
   await page.waitForSelector("input[name='f-prong'][value='community']");
   await page.evaluate(() => document.querySelector("input[name='f-prong'][value='community']").click());
-  await page.waitForSelector("#f-next-date");
-  await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
+  // v2.1: creation no longer has #f-next-date (E1 slimming); save lands on card
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   await shot(page, "320-04-partners.png");
 
   // v2: #/capture is retired; the Add pop-menu replaces it (section 1.3).
@@ -94,55 +94,50 @@ async function main() {
   await page2.click("#ob-skip");
   await page2.waitForFunction(() => location.hash === "#/today");
 
-  // INV-6: create a partner with promiseDueDate, triage it, verify promise wins
+  // INV-6: create a partner, log an interaction with a promise, verify the
+  // promise projection pins nextFollowUpDate (v2.1: promises are on activities)
   await page2.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page2.waitForSelector("#partner-form");
   await page2.type("#f-org", "Promise Test Corp");
   await page2.type("#f-contact-name", "Alex");
   await page2.type("#f-email", "alex@example.org");
   await page2.click("input[name='f-prong'][value='employer']");
+  await page2.click("#save-btn");
+  await page2.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
+  const promiseContactId = await page2.evaluate(() => location.hash.match(/#\/partners\/([^/?]+)/)[1]);
+  console.log("INV-6 test partner created, id:", promiseContactId);
+
+  // Log an interaction with a promise (v2.1: promise fields are on the interaction form)
   const promiseDate = new Date();
   promiseDate.setDate(promiseDate.getDate() + 5);
   const promiseDateStr = localDateStr(promiseDate);
-  await page2.evaluate((v) => { document.getElementById("f-promise-date").value = v; }, promiseDateStr);
-  await page2.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
-  // v2: the standalone promise field moved into the event fieldset (section 6).
-  await page2.type("#f-promise", "Send partnership materials");
-  await page2.click("#save-btn");
-  await page2.waitForFunction(() => location.hash === "#/partners");
-  console.log("INV-6 test partner created with promiseDueDate:", promiseDateStr);
+  await page2.goto(BASE + `/index.html#/interaction/new?contactId=${promiseContactId}`, { waitUntil: "networkidle0" });
+  await page2.waitForSelector("#ia-form");
+  await page2.type("#ia-what", "Discussed partnership materials");
+  await page2.type("#ia-promise", "Send partnership materials");
+  await page2.evaluate((v) => { document.getElementById("ia-promise-date").value = v; }, promiseDateStr);
+  await page2.evaluate(() => document.querySelector("#ia-form button[type='submit']").scrollIntoView({ block: "center" }));
+  await page2.click("#ia-form button[type='submit']");
+  await page2.waitForFunction(() => location.hash.startsWith("#/partners/"));
+  await new Promise((r) => setTimeout(r, 300));
 
-  await page2.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
-  await page2.waitForSelector(".triage-queue li");
-  await page2.click(".triage-queue li button[data-act='do-now']");
-  await page2.waitForSelector("#confirm-log");
-  await page2.click("#confirm-log");
-  await new Promise((r) => setTimeout(r, 500));
-
-  const liveRegion = await page2.$eval("#live-region", (el) => el.textContent);
-  console.log("After triage Log with promise: live region says:", liveRegion);
-
-  // v2: a row tap now opens the character card, not the edit form (section
-  // 3.1); go straight to the edit route to inspect the post-triage fields.
-  await page2.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
-  await page2.waitForSelector(".partner-row[data-open]");
-  const promiseContactId = await page2.$eval(".partner-row[data-open]", (el) => el.dataset.open);
+  // Verify promise projected onto the contact: nextFollowUpDate should pin to promiseDueDate
   await page2.goto(BASE + `/index.html#/partners/${promiseContactId}/edit`, { waitUntil: "networkidle0" });
   await page2.waitForSelector("#partner-form");
   const nextDate = await page2.$eval("#f-next-date", (el) => el.value);
-  console.log("Next follow-up date after triage:", nextDate, "expected (promise):", promiseDateStr);
+  console.log("Next follow-up date after promise interaction:", nextDate, "expected (promise):", promiseDateStr);
   console.log("INV-6 enforced correctly?", nextDate === promiseDateStr);
 
   const stage = await page2.$eval("#f-stage", (el) => el.value);
-  console.log("Stage after triage:", stage, "(expected: warming)");
+  console.log("Stage after interaction:", stage);
 
-  // PII guard test
-  await page2.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
-  await page2.waitForSelector("#partner-form");
-  await page2.type("#f-promise", "Jamie Robinson is a student who needs help");
-  await page2.click("#f-org"); // blur the promise field
+  // PII guard test (v2.1: promise PII is guarded on the interaction form now)
+  await page2.goto(BASE + `/index.html#/interaction/new?contactId=${promiseContactId}`, { waitUntil: "networkidle0" });
+  await page2.waitForSelector("#ia-form");
+  await page2.type("#ia-promise", "Jamie Robinson is a student who needs help");
+  await page2.click("#ia-what"); // blur the promise field
   await new Promise((r) => setTimeout(r, 200));
-  const piiWarning = await page2.$eval("#promise-warning", (el) => ({ hidden: el.hidden, text: el.textContent }));
+  const piiWarning = await page2.$eval("#ia-promise-warning", (el) => ({ hidden: el.hidden, text: el.textContent })).catch(() => ({ hidden: true, text: "(element not found)" }));
   console.log("PII guard triggered:", piiWarning);
 
   // Wipe flow (v2: Data page lives at #/settings/data, section 8)

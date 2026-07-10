@@ -21,14 +21,21 @@ async function main() {
   await page.click("#ob-skip");
   await page.waitForFunction(() => location.hash === "#/today");
 
+  // v2.1: creation no longer has #f-next-date; plain save lands on the card.
+  // Need to set today's date via edit so the partner appears in triage.
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Keyboard Test Org");
   await page.type("#f-email", "kb@example.org");
   await page.click("input[name='f-prong'][value='community']");
+  await page.click("#save-btn");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
+  const kbContactId = await page.evaluate(() => location.hash.match(/#\/partners\/([^/?]+)/)[1]);
+  await page.goto(BASE + `/index.html#/partners/${kbContactId}/edit`, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
   await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/"));
 
   await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
   await page.waitForSelector(".triage-queue li");

@@ -60,16 +60,26 @@ async function main() {
   log("Today empty state:", emptyTitle);
 
   // ---- Add a partner (overdue, to populate triage) ----
+  // v2.1: creation no longer has #f-next-date (E1 slimming). Create first,
+  // then edit to set the overdue date for triage testing.
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Dallas Public Library");
   await page.type("#f-contact-name", "Maria Alvarez");
   await page.type("#f-email", "maria@example.org");
   await page.click('input[name="f-prong"][value="community"]');
+  await page.click("#save-btn");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
+  const card1Hash = await page.evaluate(() => location.hash);
+  const card1Id = card1Hash.match(/#\/partners\/([^/?]+)/)[1];
+  // Edit to set overdue date
+  await page.goto(BASE + `/index.html#/partners/${card1Id}/edit`, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
   const overdueDate = localDateStrOffset(-3);
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, overdueDate);
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/"));
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   await shot(page, "03-partners-after-add.png");
   log("Partner added OK");
 
@@ -78,18 +88,30 @@ async function main() {
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Woodrow Wilson HS");
   await page.click('input[name="f-prong"][value="school"]');
+  await page.click("#save-btn");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
+  const card2Hash = await page.evaluate(() => location.hash);
+  const card2Id = card2Hash.match(/#\/partners\/([^/?]+)/)[1];
   const todayStr2 = localDateStr();
+  await page.goto(BASE + `/index.html#/partners/${card2Id}/edit`, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, todayStr2);
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/"));
 
   await page.goto(BASE + "/index.html#/partners/new", { waitUntil: "networkidle0" });
   await page.waitForSelector("#partner-form");
   await page.type("#f-org", "Acme Staffing");
   await page.click('input[name="f-prong"][value="employer"]');
+  await page.click("#save-btn");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/") && !location.hash.includes("/new"));
+  const card3Hash = await page.evaluate(() => location.hash);
+  const card3Id = card3Hash.match(/#\/partners\/([^/?]+)/)[1];
+  await page.goto(BASE + `/index.html#/partners/${card3Id}/edit`, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#partner-form");
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, todayStr2);
   await page.click("#save-btn");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/"));
 
   // ---- Today: triage queue with 3 cards ----
   await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
