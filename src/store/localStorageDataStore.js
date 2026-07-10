@@ -32,6 +32,7 @@
 import { newId } from "./uuid.js";
 import { todayStr } from "./dateUtil.js";
 import { quarterKeyFor } from "./quarterUtil.js";
+import { migrate1to2, needsMigration } from "./migrate.js";
 import {
   ValidationError,
   validateContact,
@@ -42,7 +43,14 @@ import {
   STAGES,
 } from "./validators.js";
 
+// Storage key is unchanged across the v1 -> v2 upgrade: migration happens
+// IN PLACE under the same key (section 13), it does not move the data.
 const STORAGE_KEY = "throughline:v1:store";
+// Frederick pre-flag BLOCKER 1: a one-time pre-migration snapshot, written
+// ONCE, only when an actual v1 -> v2 upgrade is about to run, so a bad
+// upgrade on real trial data is recoverable and not lost forever. This
+// migration is one-way and (unlike importAll) has no other undo path.
+const PREMIGRATION_KEY = "throughline:premigration:v1";
 
 function nowISO() {
   return new Date().toISOString();
@@ -51,7 +59,7 @@ function nowISO() {
 function emptyState() {
   return {
     app: "throughline",
-    schemaVersion: 1,
+    schemaVersion: 2,
     settings: defaultSettings(),
     contacts: [],
     activities: [],
@@ -66,11 +74,11 @@ function deepClone(obj) {
 
 /** Shallow field-diff for two contact/activity records, curated to the fields the UI needs. */
 const CONTACT_DIFF_FIELDS = [
-  "org", "contactName", "email", "phone", "prong", "stage",
+  "org", "contactName", "jobTitle", "email", "phone", "prong", "stage", "eventTag",
   "nextFollowUpDate", "promise", "promiseDueDate", "notes", "assignee", "lastContactDate",
 ];
 const ACTIVITY_DIFF_FIELDS = [
-  "title", "date", "prong", "status", "preEts", "notes", "assignee",
+  "title", "date", "prong", "status", "preEts", "notes", "assignee", "eventTag", "contactIds", "archivedAt",
 ];
 
 function diffFields(mine, theirs, fieldList) {
@@ -125,16 +133,32 @@ export class LocalStorageDataStore {
           if (!parsed || parsed.app !== "throughline" || typeof parsed.schemaVersion !== "number") {
             throw new Error("unrecognized store shape");
           }
-          // schemaVersion migration seam: only version 1 exists today.
-          this._state = {
+          const shaped = {
             app: "throughline",
-            schemaVersion: 1,
-            settings: { ...defaultSettings(), ...(parsed.settings || {}) },
+            schemaVersion: parsed.schemaVersion,
+            settings: parsed.settings || {},
             contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
             activities: Array.isArray(parsed.activities) ? parsed.activities : [],
             sequences: [],
             weeklyThree: [],
           };
+          if (needsMigration(shaped)) {
+            // Write the one-time pre-migration snapshot BEFORE touching
+            // anything (Frederick BLOCKER 1). Only fires on an actual
+            // upgrade, and only once: an already-v2 store never reaches here.
+            try {
+              localStorage.setItem(PREMIGRATION_KEY, raw);
+            } catch {
+              // Best effort; never blocks boot over a snapshot write failure.
+            }
+            this._state = migrate1to2(shaped);
+            this._persist();
+          } else {
+            this._state = {
+              ...shaped,
+              settings: { ...defaultSettings(), ...shaped.settings },
+            };
+          }
         }
       } catch (err) {
         // Intact-but-empty fallback: never crash to a white screen, and never
@@ -162,15 +186,18 @@ export class LocalStorageDataStore {
         if (e.key !== STORAGE_KEY || !this._initialized) return;
         try {
           const parsed = e.newValue ? JSON.parse(e.newValue) : emptyState();
-          this._state = {
+          const shaped = {
             app: "throughline",
-            schemaVersion: 1,
-            settings: { ...defaultSettings(), ...(parsed.settings || {}) },
+            schemaVersion: parsed.schemaVersion || 2,
+            settings: parsed.settings || {},
             contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
             activities: Array.isArray(parsed.activities) ? parsed.activities : [],
             sequences: [],
             weeklyThree: [],
           };
+          this._state = needsMigration(shaped)
+            ? migrate1to2(shaped)
+            : { ...shaped, settings: { ...defaultSettings(), ...shaped.settings } };
           this._notify({ type: "all" });
         } catch {
           // Ignore an unreadable external write rather than clobber our copy.
@@ -217,6 +244,7 @@ export class LocalStorageDataStore {
     if (filter.prong) list = list.filter((c) => c.prong === filter.prong);
     if (filter.assignee) list = list.filter((c) => c.assignee === filter.assignee);
     if (filter.stage) list = list.filter((c) => c.stage === filter.stage);
+    if (filter.eventTag) list = list.filter((c) => c.eventTag === filter.eventTag); // v2 NEW
     if (filter.dueOnOrBefore) {
       list = list.filter((c) => c.nextFollowUpDate && c.nextFollowUpDate <= filter.dueOnOrBefore);
     }
@@ -327,15 +355,56 @@ export class LocalStorageDataStore {
     return deepClone(record);
   }
 
+  /**
+   * v2 NEW: hard delete. ALWAYS scrubs this id from every activity's
+   * contactIds. If opts.deleteOrphanedActivities === true, ALSO deletes
+   * activities that were SOLELY attached to this contact (scrubbing would
+   * leave them with contactIds: []). Activities still attached to OTHER
+   * partners are DETACHED, never destroyed (plan section G / contract).
+   */
+  async deleteContact(id, opts = {}) {
+    this._assertReady();
+    const idx = this._state.contacts.findIndex((c) => c.id === id);
+    if (idx === -1) throw new Error("Partner not found.");
+    const deleteOrphaned = opts.deleteOrphanedActivities === true;
+    const now = nowISO();
+
+    const nextActivities = [];
+    for (const a of this._state.activities) {
+      const ids = Array.isArray(a.contactIds) ? a.contactIds : [];
+      if (!ids.includes(id)) {
+        nextActivities.push(a);
+        continue;
+      }
+      const wasSolelyAttached = ids.length === 1;
+      if (wasSolelyAttached && deleteOrphaned) {
+        continue; // hard delete: this activity belonged only to this partner
+      }
+      // Detach, never destroy: scrub the id, keep the activity (it may still
+      // belong to other partners, or the caller chose "keep them").
+      nextActivities.push({ ...a, contactIds: ids.filter((cid) => cid !== id), lastModified: now });
+    }
+    this._state.activities = nextActivities;
+    this._state.contacts.splice(idx, 1);
+    this._persist();
+    this._notify({ type: "all" });
+  }
+
   // ---- activities ----
 
   async listActivities(filter = {}) {
     this._assertReady();
     let list = [...this._state.activities];
+    // v2 NEW: archived omitted -> non-archived only; true -> archived only.
+    const wantArchived = filter.archived === true;
+    list = list.filter((a) => Boolean(a.archivedAt) === wantArchived);
     if (filter.quarterKey) list = list.filter((a) => a.quarterKey === filter.quarterKey);
     if (filter.prong) list = list.filter((a) => a.prong === filter.prong);
     if (filter.preEts !== undefined) list = list.filter((a) => a.preEts === filter.preEts);
-    if (filter.contactId) list = list.filter((a) => a.contactId === filter.contactId);
+    // v2: contactId means "attached to this contact" (contactIds includes it).
+    if (filter.contactId) {
+      list = list.filter((a) => Array.isArray(a.contactIds) && a.contactIds.includes(filter.contactId));
+    }
     list.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (b.createdAt || "").localeCompare(a.createdAt || "")));
     return deepClone(list);
   }
@@ -378,6 +447,50 @@ export class LocalStorageDataStore {
     return deepClone(merged);
   }
 
+  /** v2 NEW: sets archivedAt = now. Does not touch status (completed/groundwork). */
+  async archiveActivity(id) {
+    this._assertReady();
+    const idx = this._state.activities.findIndex((a) => a.id === id);
+    if (idx === -1) throw new Error("Activity not found.");
+    this._state.activities[idx] = { ...this._state.activities[idx], archivedAt: nowISO(), lastModified: nowISO() };
+    this._persist();
+    this._notify({ type: "activities" });
+  }
+
+  /** v2 NEW: clears archivedAt. */
+  async restoreActivity(id) {
+    this._assertReady();
+    const idx = this._state.activities.findIndex((a) => a.id === id);
+    if (idx === -1) throw new Error("Activity not found.");
+    this._state.activities[idx] = { ...this._state.activities[idx], archivedAt: null, lastModified: nowISO() };
+    this._persist();
+    this._notify({ type: "activities" });
+  }
+
+  /** v2 NEW: hard delete of one activity. No cascade. */
+  async deleteActivity(id) {
+    this._assertReady();
+    const idx = this._state.activities.findIndex((a) => a.id === id);
+    if (idx === -1) throw new Error("Activity not found.");
+    this._state.activities.splice(idx, 1);
+    this._persist();
+    this._notify({ type: "activities" });
+  }
+
+  /** v2 NEW: edits the notes of an EXISTING activity in place. NEVER creates a new activity. */
+  async updateActivityNote(id, notes) {
+    this._assertReady();
+    const idx = this._state.activities.findIndex((a) => a.id === id);
+    if (idx === -1) throw new Error("Activity not found.");
+    const merged = { ...this._state.activities[idx], notes: notes || "", lastModified: nowISO() };
+    const problems = validateActivity(merged);
+    if (problems.length) throw new ValidationError(problems);
+    this._state.activities[idx] = merged;
+    this._persist();
+    this._notify({ type: "activities" });
+    return deepClone(merged);
+  }
+
   // ---- settings ----
 
   async getSettings() {
@@ -403,7 +516,7 @@ export class LocalStorageDataStore {
     this._notify({ type: "settings" });
     return {
       app: "throughline",
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: nowISO(),
       settings: deepClone(this._state.settings),
       contacts: deepClone(this._state.contacts),
@@ -416,7 +529,7 @@ export class LocalStorageDataStore {
   _snapshotNow() {
     return {
       app: "throughline",
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: nowISO(),
       settings: deepClone(this._state.settings),
       contacts: deepClone(this._state.contacts),
@@ -497,6 +610,11 @@ export class LocalStorageDataStore {
       throw new Error("This file is missing partners or activities data.");
     }
 
+    // v2: migrate an incoming v1 file up to v2 first, same conservative
+    // eventTag backfill and contactIds reshape as the resident-store path,
+    // so an old backup from the trial still imports cleanly.
+    const upgradedFile = needsMigration(file) ? migrate1to2(file) : file;
+
     const snapshot = this._snapshotNow();
     const snapshotFileName = `throughline-preimport-backup-${todayStr()}.json`;
     this._downloadJSON(snapshotFileName, snapshot);
@@ -506,7 +624,7 @@ export class LocalStorageDataStore {
     const contactsResult = this._mergeRecords(
       "contact",
       this._state.contacts,
-      file.contacts,
+      upgradedFile.contacts,
       lastSyncAt,
       CONTACT_DIFF_FIELDS,
       contactLabel
@@ -514,7 +632,7 @@ export class LocalStorageDataStore {
     const activitiesResult = this._mergeRecords(
       "activity",
       this._state.activities,
-      file.activities,
+      upgradedFile.activities,
       lastSyncAt,
       ACTIVITY_DIFF_FIELDS,
       activityLabel
@@ -602,7 +720,7 @@ export class LocalStorageDataStore {
     const { snapshot } = this._lastImport;
     this._state = {
       app: "throughline",
-      schemaVersion: 1,
+      schemaVersion: 2,
       settings: deepClone(snapshot.settings),
       contacts: deepClone(snapshot.contacts),
       activities: deepClone(snapshot.activities),
