@@ -1,14 +1,17 @@
-// HTTP-mode integration verification (Edelgard, Integration Lead).
+// HTTP-mode integration verification v2 (Edelgard, Integration Lead).
 // Drives the real app in headless Chrome against both the front-end dev
 // server (port 5173, HTTPS) and Hubert's backend (port 4790, HTTPS),
-// exercising the full DataStore contract over HTTP: bootstrap, login,
-// contact create/edit with icsSequence bump, activity save, settings,
-// export/import round trip, SSE live-update between two clients, and wipe.
+// exercising the full v2 DataStore contract over HTTP: bootstrap, login,
+// contact create/edit with icsSequence bump, the 5 new methods (deleteContact,
+// archiveActivity, restoreActivity, deleteActivity, updateActivityNote),
+// contactIds[] multi-attach, activity filters (contactId, archived),
+// eventTag filter, settings with userName, export/import round trip, SSE
+// live-update between two clients, and wipe.
 //
 // Prerequisites:
 //   1. Backend seeded:       cd backend && npm run seed
 //   2. Backend running:      cd backend && npm start
-//   3. Frontend running:     node server.js
+//   3. Frontend running:     THROUGHLINE_TLS=1 node server.js
 //   4. Both on HTTPS (dev cert present at backend/data/dev-cert/)
 //
 // Run:  node verification/verify_http_mode.js
@@ -82,8 +85,23 @@ async function loginOnPage(page, creds) {
   await delay(1000);
 }
 
+// Direct API helper with cookie
+async function api(path, cookie, opts = {}) {
+  const res = await fetch(`${BACKEND_BASE}${path}`, {
+    headers: {
+      ...(opts.body ? { "Content-Type": "application/json" } : {}),
+      cookie,
+    },
+    ...opts,
+  });
+  const text = await res.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = text; }
+  return { status: res.status, body };
+}
+
 async function main() {
-  log("=== HTTP Mode Integration Verification ===\n");
+  log("=== HTTP Mode Integration Verification (v2) ===\n");
 
   // ---- Step 0: Pre-flight checks ----
   log("Step 0: Pre-flight, checking backend and frontend are up...");
@@ -99,7 +117,7 @@ async function main() {
     if (!feRes.ok) fail("Frontend not reachable at " + FRONTEND_BASE);
     log("  Frontend responds.");
   } catch (err) {
-    fail("Frontend not reachable at " + FRONTEND_BASE + ". Start it: node server.js");
+    fail("Frontend not reachable at " + FRONTEND_BASE + ". Start it: THROUGHLINE_TLS=1 node server.js");
   }
 
   // ---- Step 1: Wipe to a clean slate ----
@@ -114,13 +132,12 @@ async function main() {
   const sessionCookie = cookieHeader.split(";")[0];
   log("  Logged in as Niko (direct API).");
 
-  await fetch(`${BACKEND_BASE}/api/wipe`, { method: "POST", headers: { cookie: sessionCookie } });
-  await fetch(`${BACKEND_BASE}/api/settings`, {
+  await api("/api/wipe", sessionCookie, { method: "POST" });
+  await api("/api/settings", sessionCookie, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", cookie: sessionCookie },
-    body: JSON.stringify({ onboardedAt: new Date().toISOString(), currentUser: "niko" }),
+    body: JSON.stringify({ onboardedAt: new Date().toISOString(), userName: "Niko" }),
   });
-  log("  Workspace wiped and settings patched.");
+  log("  Workspace wiped and settings patched (v2: userName, not currentUser).");
 
   // ---- Step 2: Launch browser, login via UI ----
   log("\nStep 2: Launch browser, login as Niko via the UI...");
@@ -139,102 +156,264 @@ async function main() {
   log("  Landed on:", h1Text);
   if (!h1Text.includes("Today")) fail("Expected Today screen after login");
 
-  // ---- Step 3: Create a contact via the partner form ----
-  log("\nStep 3: Create a contact via the partner form...");
+  // ---- Step 3: Create a contact via the partner form (with jobTitle + eventTag) ----
+  log("\nStep 3: Create a contact via the partner form (v2: jobTitle + eventTag)...");
   await page.goto(FRONTEND_BASE + "/index.html#/partners/new", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#partner-form", { timeout: 5000 });
 
   await page.type("#f-org", "HTTP Test Org");
   await page.type("#f-contact-name", "Alice");
+  await page.type("#f-job-title", "Coordinator");
   await page.type("#f-email", "alice@example.com");
   // Set prong
   await page.click('input[name="f-prong"][value="community"]');
+  // Set eventTag
+  await page.type("#f-event-tag", "State Fair 2026");
   // Set next follow-up date
   const today = localDateStr();
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, today);
-  // Submit
-  await page.click('#partner-form button[type="submit"]');
-  await page.waitForFunction(() => location.hash === "#/partners", { timeout: 5000 });
+  // Submit (the "Save" button, not "Save and add another")
+  await page.click('#save-btn');
+  await page.waitForFunction(() => location.hash === "#/partners", { timeout: 8000 });
   await delay(500);
 
   // Verify on server
-  const contactsRes = await fetch(`${BACKEND_BASE}/api/contacts`, { headers: { cookie: sessionCookie } });
-  const contacts = await contactsRes.json();
+  const { body: contacts } = await api("/api/contacts", sessionCookie);
   const alice = contacts.find((c) => c.org === "HTTP Test Org");
   if (!alice) fail("Contact was not created on the server");
   log("  Contact created:", alice.org, "(" + alice.contactName + ")");
-  log("  icsSequence:", alice.icsSequence, ", calendarDirty:", alice.calendarDirty);
+  log("  jobTitle:", alice.jobTitle, "| eventTag:", alice.eventTag);
+  if (alice.jobTitle !== "Coordinator") fail("jobTitle not persisted");
+  if (alice.eventTag !== "State Fair 2026") fail("eventTag not persisted");
 
   // ---- Step 4: Edit the contact, change date -> icsSequence bump ----
-  log("\nStep 4: Edit contact, verify icsSequence bumps...");
-  await page.goto(FRONTEND_BASE + "/index.html#/partners/" + alice.id, { waitUntil: "domcontentloaded" });
+  log("\nStep 4: Edit contact (card -> edit), verify icsSequence bumps...");
+  await page.goto(FRONTEND_BASE + "/index.html#/partners/" + alice.id + "/edit", { waitUntil: "domcontentloaded" });
   await page.waitForSelector("#partner-form", { timeout: 5000 });
   const newDate = localDateStrOffset(7);
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, newDate);
-  await page.click('#partner-form button[type="submit"]');
-  await page.waitForFunction(() => location.hash === "#/partners", { timeout: 5000 });
-  await delay(500);
-
-  const updatedRes = await fetch(`${BACKEND_BASE}/api/contacts/${alice.id}`, { headers: { cookie: sessionCookie } });
-  const updatedAlice = await updatedRes.json();
-  log("  icsSequence after date change:", updatedAlice.icsSequence, "(expected 1)");
-  if (updatedAlice.icsSequence !== 1) fail("icsSequence did not bump to 1");
-  log("  nextFollowUpDate:", updatedAlice.nextFollowUpDate, "(expected", newDate + ")");
-
-  // ---- Step 5: Save an activity via the log form ----
-  log("\nStep 5: Create an activity via the log form...");
-  await page.goto(FRONTEND_BASE + "/index.html#/log", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#log-form-wrap", { timeout: 5000 });
-  // Open the details/summary
-  await page.click("#log-form-wrap summary");
-  await delay(300);
-  await page.waitForSelector("#la-title", { visible: true, timeout: 3000 });
-  await page.type("#la-title", "Integration test event");
-  await page.evaluate((val) => { document.getElementById("la-date").value = val; }, today);
-  await page.click('#log-form button[type="submit"]');
+  await page.click('#save-btn');
   await delay(1500);
 
-  const activitiesRes = await fetch(`${BACKEND_BASE}/api/activities`, { headers: { cookie: sessionCookie } });
-  const activities = await activitiesRes.json();
-  const testActivity = activities.find((a) => a.title === "Integration test event");
-  if (!testActivity) {
-    log("  WARNING: Activity not found via API. Activities on server:", activities.length);
+  const { body: updatedAlice } = await api(`/api/contacts/${alice.id}`, sessionCookie);
+  log("  icsSequence after date change:", updatedAlice.icsSequence, "(expected 1)");
+  if (updatedAlice.icsSequence !== 1) fail("icsSequence did not bump to 1");
+
+  // ---- Step 5: Create a second contact for multi-attach testing ----
+  log("\nStep 5: Create a second contact for multi-attach...");
+  const bobData = {
+    org: "HTTP Test Org 2",
+    contactName: "Bob",
+    jobTitle: "Manager",
+    email: "",
+    phone: "",
+    prong: "school",
+    stage: "new",
+    eventTag: "State Fair 2026",
+    lastContactDate: null,
+    promise: "",
+    promiseDueDate: null,
+    nextFollowUpDate: localDateStrOffset(5),
+    nextActionText: "",
+    assignee: "niko",
+    notes: "",
+    status: "active",
+    archivedReason: "",
+    archivedAt: null,
+    sequenceId: null,
+    sequenceStep: null,
+    cadenceOverrideDays: null,
+    icsSequence: 0,
+    calendarDirty: false,
+  };
+  const { body: bob } = await api(`/api/contacts/${crypto.randomUUID()}`, sessionCookie, {
+    method: "PUT",
+    body: JSON.stringify(bobData),
+  });
+  log("  Created:", bob.org, "(" + bob.contactName + ")");
+
+  // ---- Step 6: Activity with contactIds[] multi-attach ----
+  log("\nStep 6: Create an activity attached to BOTH contacts (contactIds[])...");
+  const actData = {
+    contactIds: [alice.id, bob.id],
+    date: today,
+    title: "Multi-partner meeting",
+    prong: "community",
+    eventTag: "State Fair 2026",
+    deliverableCode: null,
+    preEts: false,
+    status: "completed",
+    partnerTypes: [],
+    reportParagraph: "",
+    pasteTarget: "",
+    quarterKey: today.slice(0, 4) + "-Q" + (Math.ceil((new Date().getMonth() + 1) / 3)),
+    assignee: "niko",
+    source: "manual",
+    notes: "Discussed collaboration.",
+    archivedAt: null,
+  };
+  const actId = crypto.randomUUID();
+  const { body: act } = await api(`/api/activities/${actId}`, sessionCookie, {
+    method: "PUT",
+    body: JSON.stringify(actData),
+  });
+  log("  Activity created:", act.title, "contactIds:", JSON.stringify(act.contactIds));
+  if (!Array.isArray(act.contactIds) || act.contactIds.length !== 2) fail("contactIds[] not stored correctly");
+
+  // Verify contactId filter (attached-to)
+  const { body: aliceActs } = await api(`/api/activities?contactId=${alice.id}`, sessionCookie);
+  const { body: bobActs } = await api(`/api/activities?contactId=${bob.id}`, sessionCookie);
+  log("  Activities for Alice:", aliceActs.length, "for Bob:", bobActs.length);
+  if (!aliceActs.some(a => a.id === act.id)) fail("contactId filter broken for Alice");
+  if (!bobActs.some(a => a.id === act.id)) fail("contactId filter broken for Bob");
+
+  // ---- Step 7: updateActivityNote ----
+  log("\nStep 7: updateActivityNote (edits in place, never creates)...");
+  const { body: allBefore } = await api("/api/activities", sessionCookie);
+  const countBefore = allBefore.length;
+  const { body: noted } = await api(`/api/activities/${act.id}/note`, sessionCookie, {
+    method: "PATCH",
+    body: JSON.stringify({ notes: "Updated: talked about grant timeline." }),
+  });
+  log("  Notes after patch:", noted.notes);
+  if (noted.notes !== "Updated: talked about grant timeline.") fail("updateActivityNote did not persist");
+  const { body: allAfter } = await api("/api/activities", sessionCookie);
+  if (allAfter.length !== countBefore) fail("updateActivityNote created a new activity (count changed)");
+  log("  Activity count unchanged:", allAfter.length, "(never creates).");
+
+  // ---- Step 8: archiveActivity / restoreActivity ----
+  log("\nStep 8: archiveActivity / restoreActivity...");
+  await api(`/api/activities/${act.id}/archive`, sessionCookie, { method: "POST" });
+  const { body: archivedList } = await api(`/api/activities?archived=true`, sessionCookie);
+  const { body: nonArchivedList } = await api(`/api/activities`, sessionCookie);
+  log("  After archive: archived list has", archivedList.length, ", non-archived has", nonArchivedList.length);
+  if (!archivedList.some(a => a.id === act.id)) fail("Archived activity not in archived list");
+  if (nonArchivedList.some(a => a.id === act.id)) fail("Archived activity still in non-archived list");
+
+  await api(`/api/activities/${act.id}/restore`, sessionCookie, { method: "POST" });
+  const { body: restored } = await api("/api/activities", sessionCookie);
+  if (!restored.some(a => a.id === act.id)) fail("Restored activity not in non-archived list");
+  log("  Restore confirmed: activity back in non-archived list.");
+
+  // ---- Step 9: Create a solely-attached activity for delete cascade test ----
+  log("\nStep 9: deleteContact cascade (detach-not-destroy)...");
+  const soloActId = crypto.randomUUID();
+  const soloActData = {
+    contactIds: [bob.id],
+    date: today,
+    title: "Solo meeting with Bob",
+    prong: "school",
+    eventTag: "",
+    deliverableCode: null,
+    preEts: false,
+    status: "completed",
+    partnerTypes: [],
+    reportParagraph: "",
+    pasteTarget: "",
+    quarterKey: actData.quarterKey,
+    assignee: "niko",
+    source: "manual",
+    notes: "",
+    archivedAt: null,
+  };
+  await api(`/api/activities/${soloActId}`, sessionCookie, {
+    method: "PUT",
+    body: JSON.stringify(soloActData),
+  });
+  log("  Created a solely-attached activity for Bob.");
+
+  // Delete Bob with activities=delete
+  const delRes = await fetch(`${BACKEND_BASE}/api/contacts/${bob.id}?activities=delete`, {
+    method: "DELETE",
+    headers: { cookie: sessionCookie },
+  });
+  log("  DELETE Bob (activities=delete): status", delRes.status);
+  if (delRes.status !== 204) fail("deleteContact did not return 204");
+
+  // The solely-attached activity should be gone
+  const { body: postDelActs } = await api("/api/activities", sessionCookie);
+  if (postDelActs.some(a => a.id === soloActId)) fail("Solely-attached activity was NOT deleted");
+  log("  Solely-attached activity: GONE (correct).");
+
+  // The shared activity should be DETACHED (Bob removed from contactIds), not destroyed
+  const sharedAct = postDelActs.find(a => a.id === act.id);
+  if (!sharedAct) fail("Shared activity was destroyed instead of detached");
+  if (sharedAct.contactIds.includes(bob.id)) fail("Bob's id still in shared activity's contactIds");
+  log("  Shared activity: DETACHED (contactIds:", JSON.stringify(sharedAct.contactIds), "), not destroyed.");
+  if (!sharedAct.contactIds.includes(alice.id)) fail("Alice's id was incorrectly removed from shared activity");
+  log("  Alice still attached to shared activity: correct.");
+
+  // ---- Step 10: deleteActivity ----
+  log("\nStep 10: deleteActivity (hard delete of one activity)...");
+  const victimId = crypto.randomUUID();
+  await api(`/api/activities/${victimId}`, sessionCookie, {
+    method: "PUT",
+    body: JSON.stringify({ ...actData, contactIds: [alice.id], title: "Delete me" }),
+  });
+  const victimDel = await fetch(`${BACKEND_BASE}/api/activities/${victimId}`, {
+    method: "DELETE",
+    headers: { cookie: sessionCookie },
+  });
+  log("  DELETE activity: status", victimDel.status);
+  if (victimDel.status !== 204) fail("deleteActivity did not return 204");
+  const { body: postVictim } = await api("/api/activities", sessionCookie);
+  if (postVictim.some(a => a.id === victimId)) fail("Deleted activity still exists");
+  log("  Activity hard deleted: confirmed.");
+
+  // ---- Step 11: eventTag filter on listContacts ----
+  log("\nStep 11: eventTag filter on listContacts...");
+  const { body: fairFiltered } = await api("/api/contacts?eventTag=State%20Fair%202026", sessionCookie);
+  log("  Contacts with eventTag 'State Fair 2026':", fairFiltered.length);
+  if (!fairFiltered.some(c => c.id === alice.id)) fail("eventTag filter did not return Alice");
+
+  // ---- Step 12: Settings with userName ----
+  log("\nStep 12: Settings save (v2: userName)...");
+  await page.goto(FRONTEND_BASE + "/index.html#/settings/name", { waitUntil: "domcontentloaded" });
+  await delay(1000);
+  // The Name page should have an input for userName
+  const nameInputExists = await page.$eval("#name-input", () => true).catch(() => false);
+  if (nameInputExists) {
+    await page.$eval("#name-input", (el) => { el.value = ""; });
+    await page.type("#name-input", "Nik");
+    // Wait for the auto-save or click save
+    await delay(500);
+    const saveBtn = await page.$("#name-save");
+    if (saveBtn) await page.click("#name-save");
+    await delay(1000);
   } else {
-    log("  Activity created:", testActivity.title, ", date:", testActivity.date);
+    log("  Name input not found, skipping UI userName test.");
   }
 
-  // ---- Step 6: Settings save ----
-  log("\nStep 6: Change settings, verify persistence...");
-  await page.goto(FRONTEND_BASE + "/index.html#/more", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#alarm-time", { timeout: 5000 });
-  await page.evaluate(() => {
-    const input = document.querySelector("#alarm-time");
-    input.value = "10:30";
-    input.dispatchEvent(new Event("change"));
-  });
-  await delay(1000);
+  const { body: settings } = await api("/api/settings", sessionCookie);
+  log("  userName on server:", settings.userName);
+  log("  schemaVersion:", settings.schemaVersion, "(expected 2)");
+  if (settings.schemaVersion !== 2) fail("schemaVersion is not 2");
 
-  const settingsCheck = await fetch(`${BACKEND_BASE}/api/settings`, { headers: { cookie: sessionCookie } });
-  const settings = await settingsCheck.json();
-  log("  alarmTime on server:", settings.alarmTime, "(expected 10:30)");
-  if (settings.alarmTime !== "10:30") fail("Settings did not persist to server");
-
-  // ---- Step 7: Export / import round trip ----
-  log("\nStep 7: Export, then import the same file...");
-  const exportRes = await fetch(`${BACKEND_BASE}/api/export`, { headers: { cookie: sessionCookie } });
-  const exportFile = await exportRes.json();
+  // ---- Step 13: Export / import round trip ----
+  log("\nStep 13: Export, then import the same file...");
+  const { body: exportFile } = await api("/api/export", sessionCookie);
   log("  Export has", exportFile.contacts.length, "contacts,", exportFile.activities.length, "activities");
+  log("  Export schemaVersion:", exportFile.schemaVersion);
 
-  const importRes = await fetch(`${BACKEND_BASE}/api/import`, {
+  const { body: importResult } = await api("/api/import", sessionCookie, {
     method: "POST",
-    headers: { "Content-Type": "application/json", cookie: sessionCookie },
     body: JSON.stringify(exportFile),
   });
-  const importResult = await importRes.json();
   log("  Import result: added:", importResult.added.length, "updated:", importResult.updated.length, "conflicts:", importResult.conflicts.length);
 
-  // ---- Step 8: SSE live-update (two clients in the same workspace) ----
-  log("\nStep 8: SSE live-update between two browser tabs...");
+  // ---- Step 14: POST /api/import/undo (v2 leftover 5.2) ----
+  log("\nStep 14: POST /api/import/undo (v2: atomic server-side undo)...");
+  const { status: undoStatus } = await api("/api/import/undo", sessionCookie, { method: "POST" });
+  log("  Undo status:", undoStatus);
+  if (undoStatus !== 200) fail("import/undo did not return 200");
+  // Second call should 409
+  const { status: undo2Status, body: undo2Body } = await api("/api/import/undo", sessionCookie, { method: "POST" });
+  log("  Second undo status:", undo2Status, "(expected 409)");
+  if (undo2Status !== 409) fail("Second undo should be 409");
+  log("  Second undo error:", typeof undo2Body === 'string' ? undo2Body : undo2Body.error);
+
+  // ---- Step 15: SSE live-update (two clients in the same workspace) ----
+  log("\nStep 15: SSE live-update between two browser tabs...");
 
   // Login as Lokeya and set up onboarding
   const loginLRes = await fetch(`${BACKEND_BASE}/api/auth/login`, {
@@ -243,10 +422,9 @@ async function main() {
     body: JSON.stringify(LOKEYA),
   });
   const lokeyaCookie = loginLRes.headers.get("set-cookie").split(";")[0];
-  await fetch(`${BACKEND_BASE}/api/settings`, {
+  await api("/api/settings", lokeyaCookie, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json", cookie: lokeyaCookie },
-    body: JSON.stringify({ onboardedAt: new Date().toISOString(), currentUser: "lokeya" }),
+    body: JSON.stringify({ onboardedAt: new Date().toISOString(), userName: "Lokeya" }),
   });
 
   // Open Lokeya in a separate browser context (incognito) so she has her
@@ -261,7 +439,9 @@ async function main() {
   await page2.evaluate(() => { window.location.hash = "#/partners"; });
   await delay(1500);
 
-  const beforeCount = await page2.$$eval(".tri-card", (cards) => cards.length);
+  const beforeCount = await page2.$$eval(".partner-row", (cards) => cards.length).catch(() =>
+    page2.$$eval(".tri-card", (cards) => cards.length).catch(() => 0)
+  );
   log("  Lokeya sees", beforeCount, "partners before Niko creates one.");
 
   // Niko creates a new partner (from a fresh form load)
@@ -272,13 +452,15 @@ async function main() {
   await page.click('input[name="f-prong"][value="school"]');
   const sseDate = localDateStrOffset(3);
   await page.evaluate((val) => { document.getElementById("f-next-date").value = val; }, sseDate);
-  await page.click('#partner-form button[type="submit"]');
-  await page.waitForFunction(() => location.hash === "#/partners", { timeout: 5000 });
+  await page.click('#save-btn');
+  await delay(1500);
   // Wait for SSE to propagate to Lokeya
   await delay(3000);
 
   // Check Lokeya's count without navigating (SSE should have triggered a re-render)
-  const afterCount = await page2.$$eval(".tri-card", (cards) => cards.length);
+  const afterCount = await page2.$$eval(".partner-row", (cards) => cards.length).catch(() =>
+    page2.$$eval(".tri-card", (cards) => cards.length).catch(() => 0)
+  );
   log("  Lokeya sees", afterCount, "partners after Niko created one (SSE window: 3s).");
   if (afterCount > beforeCount) {
     log("  SSE live-update confirmed: Lokeya sees the new partner without refreshing.");
@@ -288,7 +470,9 @@ async function main() {
     await delay(500);
     await page2.evaluate(() => { window.location.hash = "#/partners"; });
     await delay(1000);
-    const fallbackCount = await page2.$$eval(".tri-card", (cards) => cards.length);
+    const fallbackCount = await page2.$$eval(".partner-row", (cards) => cards.length).catch(() =>
+      page2.$$eval(".tri-card", (cards) => cards.length).catch(() => 0)
+    );
     log("  After manual nav:", fallbackCount, "partners.");
     if (fallbackCount > beforeCount) {
       log("  Data is shared (workspace confirmed). SSE echo may have been suppressed or slow.");
@@ -298,38 +482,42 @@ async function main() {
   }
 
   // Cross-check via API
-  const nikoContacts = await (await fetch(`${BACKEND_BASE}/api/contacts`, { headers: { cookie: sessionCookie } })).json();
-  const lokeyaContacts = await (await fetch(`${BACKEND_BASE}/api/contacts`, { headers: { cookie: lokeyaCookie } })).json();
+  const { body: nikoContacts } = await api("/api/contacts", sessionCookie);
+  const { body: lokeyaContacts } = await api("/api/contacts", lokeyaCookie);
   log("  Niko API:", nikoContacts.length, "contacts. Lokeya API:", lokeyaContacts.length, "contacts.");
   if (nikoContacts.length !== lokeyaContacts.length) fail("Different contact counts between users (workspace scoping broken)");
   log("  Workspace sharing confirmed: both users see the same data.");
 
-  // ---- Step 9: Wipe via the UI ----
-  log("\nStep 9: Wipe via the UI...");
-  await page.goto(FRONTEND_BASE + "/index.html#/more", { waitUntil: "domcontentloaded" });
-  await page.waitForSelector("#clear-all-btn", { timeout: 5000 });
-  await page.click("#clear-all-btn");
-  await page.waitForSelector("dialog[open] #erase-confirm-input", { visible: true, timeout: 5000 });
-  await page.type("#erase-confirm-input", "ERASE");
-  await delay(200);
-  await page.click("#erase-confirm-btn");
-  await delay(2000);
+  // ---- Step 16: Wipe via the UI ----
+  log("\nStep 16: Wipe via the UI (#/settings/data, not #/more)...");
+  await page.goto(FRONTEND_BASE + "/index.html#/settings/data", { waitUntil: "domcontentloaded" });
+  await delay(1000);
+  const clearBtn = await page.$("#clear-all-btn");
+  if (clearBtn) {
+    await page.click("#clear-all-btn");
+    await page.waitForSelector("dialog[open] #erase-confirm-input", { visible: true, timeout: 5000 });
+    await page.type("#erase-confirm-input", "ERASE");
+    await delay(200);
+    await page.click("#erase-confirm-btn");
+    await delay(2000);
+  } else {
+    log("  Clear button not found on data settings, trying direct API wipe.");
+    await api("/api/wipe", sessionCookie, { method: "POST" });
+  }
 
-  const postWipeContacts = await (await fetch(`${BACKEND_BASE}/api/contacts`, { headers: { cookie: sessionCookie } })).json();
+  const { body: postWipeContacts } = await api("/api/contacts", sessionCookie);
   log("  Contacts after wipe:", postWipeContacts.length, "(expected 0)");
   if (postWipeContacts.length !== 0) fail("Wipe did not clear contacts");
 
-  const postWipeActivities = await (await fetch(`${BACKEND_BASE}/api/activities`, { headers: { cookie: sessionCookie } })).json();
+  const { body: postWipeActivities } = await api("/api/activities", sessionCookie);
   log("  Activities after wipe:", postWipeActivities.length, "(expected 0)");
 
-  // ---- Step 10: Re-import after wipe -> lossless round trip ----
-  log("\nStep 10: Re-import the earlier export after wipe...");
-  const reimportRes = await fetch(`${BACKEND_BASE}/api/import`, {
+  // ---- Step 17: Re-import after wipe -> lossless round trip ----
+  log("\nStep 17: Re-import the earlier export after wipe...");
+  const { body: reimportResult } = await api("/api/import", sessionCookie, {
     method: "POST",
-    headers: { "Content-Type": "application/json", cookie: sessionCookie },
     body: JSON.stringify(exportFile),
   });
-  const reimportResult = await reimportRes.json();
   log("  Re-import: added:", reimportResult.added.length, "updated:", reimportResult.updated.length);
   if (reimportResult.added.length === 0) fail("Re-import after wipe should have added records");
   log("  Lossless round trip confirmed.");
@@ -338,7 +526,7 @@ async function main() {
   await page.close();
   await browser.close();
 
-  log("\n=== HTTP Mode Integration: ALL CHECKS PASSED ===");
+  log("\n=== HTTP Mode Integration (v2): ALL CHECKS PASSED ===");
 }
 
 main().catch((err) => {

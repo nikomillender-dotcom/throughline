@@ -292,6 +292,29 @@ async function continueBootAfterAuth(bootEl) {
     document.body.insertBefore(notice, document.body.firstChild);
   }
 
+  // v2 leftover 5.1: one-time dismissible migration-result panel (HTTP only).
+  // Shows after first-login migration if the server migrated trial data.
+  if (store.lastMigrationResult) {
+    const migPanel = document.createElement("div");
+    migPanel.className = "nudge-card";
+    migPanel.setAttribute("role", "status");
+    const r = store.lastMigrationResult.result;
+    const counts = [];
+    if (r.added && r.added.length) counts.push(`${r.added.length} added`);
+    if (r.updated && r.updated.length) counts.push(`${r.updated.length} updated`);
+    if (r.conflicts && r.conflicts.length) counts.push(`${r.conflicts.length} conflicts`);
+    if (r.needsFix && r.needsFix.length) counts.push(`${r.needsFix.length} need review`);
+    const summary = counts.length ? ` (${counts.join(", ")})` : "";
+    migPanel.innerHTML =
+      `<p>We brought your trial data over${escapeHtml(summary)}.</p>` +
+      `<button class="btn btn--sm" id="dismiss-migration">Got it</button>`;
+    document.body.insertBefore(migPanel, document.body.firstChild);
+    document.getElementById("dismiss-migration").addEventListener("click", () => {
+      migPanel.remove();
+      store.acknowledgeMigration();
+    });
+  }
+
   ctx.settings = await store.getSettings();
 
   bootEl.remove();

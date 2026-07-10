@@ -1,19 +1,19 @@
 // THE HTTP adapter. Implements the DataStore contract from
-// integration-overview.md section 3.1 verbatim by calling Hubert's API
-// (section 3.2 endpoint table). This file is the ONE file that uses
-// fetch(); nothing else in the front end makes network requests.
+// integration-overview-v2.md section 3 verbatim (schemaVersion 2, 20 methods)
+// by calling Hubert's API (section 4 endpoint table). This file is the ONE
+// file that uses fetch(); nothing else in the front end makes network requests.
 //
-// The formal DataStore interface covers 15 methods (init, initialized,
-// listContacts..wipeAll, subscribe). The four ADDITIVE import-review
-// methods from LocalStorageDataStore (undoImport, keepMineInstead,
-// resolveImportConflict, getPendingImportRecord) are also implemented
-// here with client-side caching of the last import's context, so the
-// import-review UI in more.js works identically in both modes. The
-// difference: in local mode the undo restores from an in-memory snapshot;
-// in HTTP mode it makes individual PUT calls to revert each record and
-// then deletes the adds via wipe-and-restore (since there is no
-// single-record DELETE endpoint). See the _undoHTTP helper for the full
-// strategy.
+// The formal DataStore interface covers 20 methods (init, initialized,
+// listContacts..wipeAll, subscribe). v2 adds: deleteContact, archiveActivity,
+// restoreActivity, deleteActivity, updateActivityNote. The four ADDITIVE
+// import-review methods from LocalStorageDataStore (undoImport,
+// keepMineInstead, resolveImportConflict, getPendingImportRecord) are also
+// implemented here. In v2, undoImport uses the atomic POST /api/import/undo
+// endpoint instead of the fragile wipe-then-replay dance.
+//
+// Two out-of-contract v1 leftovers are also wired (section 5):
+//   - GET /api/migration/last-result: cached as lastMigrationResult after boot
+//   - POST /api/import/undo: used by undoImport (replaces wipe-then-replay)
 //
 // Self-echo filtering (Fix A3): the SSE stream includes the caller's own
 // writes. The adapter suppresses SSE events that match a write it just
@@ -40,6 +40,9 @@ export class HttpDataStore {
 
     // Import review state (mirrors LocalStorageDataStore._lastImport)
     this._lastImport = null;
+
+    // v2 leftover 5.1: migration result from the first-login migration
+    this._lastMigrationResult = null;
   }
 
   get initialized() {
@@ -48,6 +51,11 @@ export class HttpDataStore {
 
   get hydrateNotice() {
     return this._hydrateNotice;
+  }
+
+  /** v2 leftover 5.1: the migration result, if any, from first-login migration. */
+  get lastMigrationResult() {
+    return this._lastMigrationResult;
   }
 
   // ---- HTTP helpers ----
@@ -115,9 +123,41 @@ export class HttpDataStore {
 
     this._initialized = true;
 
+    // v2 leftover 5.1: after bootstrap, check if a migration ran and cache
+    // the result for the composition root to render a one-time panel.
+    try {
+      const migResult = await this._json("/api/migration/last-result");
+      if (migResult && migResult.migrated && migResult.result) {
+        const r = migResult.result;
+        const hasContent =
+          (r.added && r.added.length > 0) ||
+          (r.updated && r.updated.length > 0) ||
+          (r.conflicts && r.conflicts.length > 0) ||
+          (r.needsFix && r.needsFix.length > 0);
+        if (hasContent) {
+          this._lastMigrationResult = migResult;
+        }
+      }
+    } catch {
+      // Endpoint may not exist on older backends; silently ignore.
+    }
+
     // Start the SSE connection for live updates (subscribe half of the write
     // gate: only start after initialized is true).
     this._connectSSE();
+  }
+
+  /** v2 leftover 5.1: acknowledge the migration result so it shows only once. */
+  async acknowledgeMigration() {
+    try {
+      await this._json("/api/migration/last-result?acknowledge=1");
+    } catch {
+      // Best-effort; server may use POST /api/migration/acknowledge instead
+      try {
+        await this._json("/api/migration/acknowledge", { method: "POST" });
+      } catch { /* ignore */ }
+    }
+    this._lastMigrationResult = null;
   }
 
   _connectSSE() {
@@ -175,6 +215,7 @@ export class HttpDataStore {
     if (filter.prong) params.set("prong", filter.prong);
     if (filter.assignee) params.set("assignee", filter.assignee);
     if (filter.stage) params.set("stage", filter.stage);
+    if (filter.eventTag) params.set("eventTag", filter.eventTag); // v2 NEW
     if (filter.dueOnOrBefore) params.set("dueOnOrBefore", filter.dueOnOrBefore);
     if (filter.search) params.set("search", filter.search);
     const qs = params.toString();
@@ -226,6 +267,26 @@ export class HttpDataStore {
     });
   }
 
+  /** v2 NEW: hard delete. Always scrubs id from every activity's contactIds.
+   *  If opts.deleteOrphanedActivities, also deletes solely-attached activities.
+   *  Emits "all" because it moves both contacts and activities. */
+  async deleteContact(id, opts = {}) {
+    this._assertReady();
+    const mode = opts.deleteOrphanedActivities ? "delete" : "detach";
+    this._markEcho("all");
+    await this._fetch(`/api/contacts/${encodeURIComponent(id)}?activities=${mode}`, {
+      method: "DELETE",
+    }).then((res) => {
+      if (!res.ok) {
+        return res.text().then((t) => {
+          let body;
+          try { body = JSON.parse(t); } catch { body = null; }
+          throw new Error(body?.error || `HTTP ${res.status}`);
+        });
+      }
+    });
+  }
+
   // ---- activities ----
 
   async listActivities(filter = {}) {
@@ -234,7 +295,10 @@ export class HttpDataStore {
     if (filter.quarterKey) params.set("quarterKey", filter.quarterKey);
     if (filter.prong) params.set("prong", filter.prong);
     if (filter.preEts !== undefined) params.set("preEts", String(filter.preEts));
+    // v2: contactId means "attached to this contact" (contactIds includes it)
     if (filter.contactId) params.set("contactId", filter.contactId);
+    // v2 NEW: archived omitted -> non-archived only; true -> archived only
+    if (filter.archived === true) params.set("archived", "true");
     const qs = params.toString();
     return this._json(`/api/activities${qs ? "?" + qs : ""}`);
   }
@@ -246,6 +310,51 @@ export class HttpDataStore {
     return this._json(`/api/activities/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify(input),
+    });
+  }
+
+  /** v2 NEW: sets archivedAt = now. Does not touch status. */
+  async archiveActivity(id) {
+    this._assertReady();
+    this._markEcho("activities");
+    await this._json(`/api/activities/${encodeURIComponent(id)}/archive`, {
+      method: "POST",
+    });
+  }
+
+  /** v2 NEW: clears archivedAt. */
+  async restoreActivity(id) {
+    this._assertReady();
+    this._markEcho("activities");
+    await this._json(`/api/activities/${encodeURIComponent(id)}/restore`, {
+      method: "POST",
+    });
+  }
+
+  /** v2 NEW: hard delete of one activity. */
+  async deleteActivity(id) {
+    this._assertReady();
+    this._markEcho("activities");
+    await this._fetch(`/api/activities/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }).then((res) => {
+      if (!res.ok) {
+        return res.text().then((t) => {
+          let body;
+          try { body = JSON.parse(t); } catch { body = null; }
+          throw new Error(body?.error || `HTTP ${res.status}`);
+        });
+      }
+    });
+  }
+
+  /** v2 NEW: edits the notes of an EXISTING activity in place. NEVER creates. */
+  async updateActivityNote(id, notes) {
+    this._assertReady();
+    this._markEcho("activities");
+    return this._json(`/api/activities/${encodeURIComponent(id)}/note`, {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
     });
   }
 
@@ -316,7 +425,8 @@ export class HttpDataStore {
 
   // ---- additive, import-review helpers ----
   // (same four methods LocalStorageDataStore exposes; implemented via HTTP
-  // calls against the cached import context so more.js works identically)
+  // calls against the cached import context so the backup/settings page
+  // works identically in both modes)
 
   getPendingImportRecord(kind, id) {
     if (!this._lastImport) return null;
@@ -358,45 +468,13 @@ export class HttpDataStore {
     }
   }
 
+  /** v2 leftover 5.2: atomic server-side undo via POST /api/import/undo.
+   *  Replaces the fragile wipe-then-PUT-every-record v1 strategy. */
   async undoImport() {
     this._assertReady();
     if (!this._lastImport) throw new Error("Nothing to undo.");
-    const { snapshot } = this._lastImport;
-
-    // Strategy: wipe the workspace, then restore the pre-import state by
-    // PATCHing settings and PUTting each record back individually. This is
-    // more round-trips than the localStorage version (which just assigns
-    // state in memory), but it correctly restores the exact pre-import
-    // state on the server.
     this._markEcho("all");
-    await this._json("/api/wipe", { method: "POST" });
-
-    // Restore settings (minus schemaVersion, which saveSettings strips)
-    const { schemaVersion, ...settingsPatch } = snapshot.settings;
-    this._markEcho("settings");
-    await this._json("/api/settings", {
-      method: "PATCH",
-      body: JSON.stringify(settingsPatch),
-    });
-
-    // Restore contacts
-    for (const c of snapshot.contacts) {
-      this._markEcho("contacts");
-      await this._json(`/api/contacts/${encodeURIComponent(c.id)}`, {
-        method: "PUT",
-        body: JSON.stringify(c),
-      });
-    }
-
-    // Restore activities
-    for (const a of snapshot.activities) {
-      this._markEcho("activities");
-      await this._json(`/api/activities/${encodeURIComponent(a.id)}`, {
-        method: "PUT",
-        body: JSON.stringify(a),
-      });
-    }
-
+    await this._json("/api/import/undo", { method: "POST" });
     this._lastImport = null;
     this._notify({ type: "all" });
   }
