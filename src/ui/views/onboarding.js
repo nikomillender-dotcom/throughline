@@ -11,15 +11,17 @@ export async function mount(main, ctx) {
   function render() {
     main.innerHTML = `
       <h1 class="visually-hidden">Welcome to Throughline</h1>
-      <div class="onboard-card card">
-        ${stepBody()}
-      </div>
-      <div class="btn-row" style="justify-content:center">
-        ${step < 2 ? `<button class="btn btn--primary" id="ob-next">Next</button>` : `<button class="btn btn--primary" id="ob-done">Get started</button>`}
-        <button class="btn btn--link" id="ob-skip">Skip</button>
-      </div>
-      <div class="onboard-dots" aria-hidden="true">
-        ${[0, 1, 2].map((i) => `<span class="${i === step ? "active" : ""}"></span>`).join("")}
+      <div class="onboarding-screen">
+        <div class="onboard-card card">
+          ${stepBody()}
+        </div>
+        <div class="btn-row" style="justify-content:center">
+          ${step < 2 ? `<button class="btn btn--primary" id="ob-next">Next</button>` : `<button class="btn btn--primary" id="ob-done">Get started</button>`}
+          <button class="btn btn--link" id="ob-skip">Skip</button>
+        </div>
+        <div class="onboard-dots" aria-hidden="true">
+          ${[0, 1, 2].map((i) => `<span class="${i === step ? "active" : ""}"></span>`).join("")}
+        </div>
       </div>
     `;
     main.querySelector("#ob-skip").addEventListener("click", finish);

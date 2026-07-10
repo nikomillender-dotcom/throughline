@@ -1,17 +1,79 @@
 import { COPY } from "../copy.js";
-import { PRONG_META, STAGE_LABELS, ASSIGNEE_LABELS } from "../constants.js";
+import { PRONG_META, STAGE_LABELS, SORT_OPTIONS } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
 import { escapeHtml } from "../dom.js";
+import { wirePressMenu } from "../components/pressMenu.js";
 import { formatDisplayDate, todayStr, isBefore, daysBetween } from "../../store/dateUtil.js";
+
+/**
+ * v2 section 3.4: compute interaction counts + latest-interaction dates ONCE
+ * from a single listActivities() call (never per-row), then sort in memory.
+ */
+function buildInteractionMaps(activities) {
+  const countMap = new Map();
+  const latestMap = new Map();
+  for (const a of activities) {
+    const ids = Array.isArray(a.contactIds) ? a.contactIds : [];
+    for (const id of ids) {
+      countMap.set(id, (countMap.get(id) || 0) + 1);
+      const prevLatest = latestMap.get(id);
+      if (!prevLatest || a.date > prevLatest) latestMap.set(id, a.date);
+    }
+  }
+  return { countMap, latestMap };
+}
+
+function sortContacts(list, sortKey, countMap, latestMap) {
+  const byOrg = (a, b) => a.org.localeCompare(b.org);
+  const arr = [...list];
+  switch (sortKey) {
+    case "az":
+    case "org":
+      // v2 section 3.4: "By organization" is the same key as "A to Z" for v2;
+      // a future distinct "by contact name" sort would branch here.
+      return arr.sort(byOrg);
+    case "event":
+      return arr.sort((a, b) => {
+        const at = a.eventTag || "";
+        const bt = b.eventTag || "";
+        if (!at && bt) return 1; // empty tags last
+        if (at && !bt) return -1;
+        if (at !== bt) return at.localeCompare(bt);
+        return byOrg(a, b);
+      });
+    case "leastInteracted":
+      return arr.sort((a, b) => (countMap.get(a.id) || 0) - (countMap.get(b.id) || 0) || byOrg(a, b));
+    case "mostInteracted":
+      return arr.sort((a, b) => (countMap.get(b.id) || 0) - (countMap.get(a.id) || 0) || byOrg(a, b));
+    case "mostRecentInteraction":
+      return arr.sort((a, b) => {
+        const ad = latestMap.get(a.id) || "";
+        const bd = latestMap.get(b.id) || "";
+        if (ad !== bd) return ad < bd ? 1 : -1; // newest first
+        return byOrg(a, b);
+      });
+    case "oldestConnection":
+      return arr.sort((a, b) => (a.createdAt || "").localeCompare(b.createdAt || ""));
+    case "dueDate":
+    default:
+      return arr; // the adapter's default order (nextFollowUpDate ascending) is already correct
+  }
+}
 
 export async function mount(main, ctx) {
   const state = {
     search: "",
     prong: "all",
-    owner: "all",
     stage: "all",
+    eventTag: "all",
+    sort: "dueDate",
     showArchived: false,
   };
+
+  // v2 section 3.5: the event filter's options are a stable set computed
+  // once from the loaded active list, not re-derived as other filters change.
+  const allActiveForEvents = await ctx.store.listContacts({ status: "active" });
+  const eventOptions = [...new Set(allActiveForEvents.map((c) => c.eventTag).filter(Boolean))].sort();
 
   main.innerHTML = `
     <h1>Partners</h1>
@@ -30,18 +92,29 @@ export async function mount(main, ctx) {
           ${p === "all" ? "All" : escapeHtml(PRONG_META[p].label)}
         </button>`).join("")}
     </div>
-    <div class="filter-row" role="group" aria-label="Filter by owner">
-      ${["all", "niko", "lokeya"].map((o) => `
-        <button class="chip-btn" data-filter="owner" data-value="${o}" aria-pressed="${state.owner === o}">
-          ${o === "all" ? "All" : escapeHtml(ASSIGNEE_LABELS[o]) + "'s"}
-        </button>`).join("")}
-    </div>
     <div class="filter-row" role="group" aria-label="Filter by stage">
       ${["all", "new", "warming", "established", "dormant"].map((s) => `
         <button class="chip-btn" data-filter="stage" data-value="${s}" aria-pressed="${state.stage === s}">
           ${s === "all" ? "All stages" : escapeHtml(STAGE_LABELS[s])}
         </button>`).join("")}
     </div>
+
+    <div class="filter-row filter-row--selects">
+      <div class="field field--inline">
+        <label for="sort-select">Sort</label>
+        <select id="sort-select">
+          ${SORT_OPTIONS.map((o) => `<option value="${o.value}">${escapeHtml(o.label)}</option>`).join("")}
+        </select>
+      </div>
+      <div class="field field--inline">
+        <label for="event-select">Event</label>
+        <select id="event-select">
+          <option value="all">All events</option>
+          ${eventOptions.map((e) => `<option value="${escapeHtml(e)}">${escapeHtml(e)}</option>`).join("")}
+        </select>
+      </div>
+    </div>
+
     <div class="field" style="display:flex; align-items:center; gap: var(--sp-2)">
       <input type="checkbox" id="show-archived" style="width:20px;height:20px;">
       <label for="show-archived" style="margin:0">Show archived</label>
@@ -62,6 +135,8 @@ export async function mount(main, ctx) {
       renderList();
     });
   });
+  main.querySelector("#sort-select").addEventListener("change", (e) => { state.sort = e.target.value; renderList(); });
+  main.querySelector("#event-select").addEventListener("change", (e) => { state.eventTag = e.target.value; renderList(); });
   main.querySelector("#show-archived").addEventListener("change", (e) => {
     state.showArchived = e.target.checked;
     renderList();
@@ -70,16 +145,21 @@ export async function mount(main, ctx) {
   async function renderList() {
     const filter = {};
     if (state.prong !== "all") filter.prong = state.prong;
-    if (state.owner !== "all") filter.assignee = state.owner;
     if (state.stage !== "all") filter.stage = state.stage;
+    if (state.eventTag !== "all") filter.eventTag = state.eventTag;
     if (state.search.trim()) filter.search = state.search.trim();
 
-    const active = await ctx.store.listContacts({ ...filter, status: "active" });
+    let active = await ctx.store.listContacts({ ...filter, status: "active" });
     const archived = state.showArchived ? await ctx.store.listContacts({ ...filter, status: "archived" }) : [];
+
+    // v2 section 3.4: one listActivities() call, then sort in memory.
+    const allActivities = await ctx.store.listActivities();
+    const { countMap, latestMap } = buildInteractionMaps(allActivities);
+    active = sortContacts(active, state.sort, countMap, latestMap);
 
     const wrap = main.querySelector("#partner-list-wrap");
     if (active.length === 0 && archived.length === 0) {
-      const isFiltered = state.search || state.prong !== "all" || state.owner !== "all" || state.stage !== "all";
+      const isFiltered = state.search || state.prong !== "all" || state.stage !== "all" || state.eventTag !== "all";
       wrap.innerHTML = `
         <div class="empty-state">
           ${icons.compass()}
@@ -87,17 +167,15 @@ export async function mount(main, ctx) {
           ${isFiltered ? "" : `
             <div class="btn-row" style="justify-content:center; margin-top: var(--sp-3)">
               <button class="btn btn--primary" id="empty2-add">${escapeHtml(COPY.addPartner)}</button>
-              <button class="btn btn--tonal" id="empty2-capture">${escapeHtml(COPY.quickCapture)}</button>
             </div>`}
         </div>`;
       const a = wrap.querySelector("#empty2-add");
       if (a) a.addEventListener("click", () => ctx.navigate("#/partners/new"));
-      const c = wrap.querySelector("#empty2-capture");
-      if (c) c.addEventListener("click", () => ctx.navigate("#/capture"));
       return;
     }
 
     wrap.innerHTML = `<ul class="partner-list">${[...active.map((c) => rowHTML(c, false)), ...archived.map((c) => rowHTML(c, true))].join("")}</ul>`;
+
     wrap.querySelectorAll("[data-open]").forEach((row) => {
       row.addEventListener("click", () => ctx.navigate(`#/partners/${row.dataset.open}`));
     });
@@ -107,6 +185,35 @@ export async function mount(main, ctx) {
         ctx.navigate(`#/partners/${btn.dataset.restore}?restore=1`);
       });
     });
+
+    // v2 section 3.2: the row press-button (View / Edit / History), a
+    // sibling of the row's open-button so no interactive element nests.
+    wrap.querySelectorAll(".partner-row-item").forEach((li) => {
+      const btn = li.querySelector(".press-btn");
+      const menu = li.querySelector(".press-menu");
+      if (!btn || !menu) return;
+      const id = btn.dataset.id;
+      wirePressMenu({
+        button: btn,
+        menu,
+        onOpen: () => positionMenu(btn, menu),
+      });
+      menu.querySelectorAll("[data-press-action]").forEach((item) => {
+        item.addEventListener("click", () => {
+          const action = item.dataset.pressAction;
+          if (action === "view") ctx.navigate(`#/partners/${id}`);
+          else if (action === "edit") ctx.navigate(`#/partners/${id}/edit`);
+          else if (action === "history") ctx.navigate(`#/partners/${id}?focus=history`);
+        });
+      });
+    });
+  }
+
+  function positionMenu(button, menu) {
+    const rect = button.getBoundingClientRect();
+    const menuHeight = menu.scrollHeight || 160;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    menu.classList.toggle("press-menu--up", spaceBelow < menuHeight + 16);
   }
 
   function rowHTML(c, archived) {
@@ -115,20 +222,31 @@ export async function mount(main, ctx) {
     const meta = PRONG_META[c.prong];
     const iconFn = PRONG_ICON[c.prong];
     return `
-      <li>
+      <li class="partner-row-item">
         <button class="partner-row${archived ? " partner-row--archived" : ""}" data-open="${c.id}">
           <div class="partner-row__top">
             <span class="partner-row__org">${escapeHtml(c.org)}</span>
             ${archived ? "" : `<span class="meta">${overdue ? `${daysBetween(c.nextFollowUpDate, today)}d overdue` : formatDisplayDate(c.nextFollowUpDate)}</span>`}
           </div>
           <div class="partner-row__meta">
-            <span class="chip chip--prong-${c.prong}">${iconFn()}${escapeHtml(meta.label)}</span>
-            <span>${escapeHtml(STAGE_LABELS[c.stage])}</span>
-            ${c.contactName ? `<span>${escapeHtml(c.contactName)}</span>` : ""}
-            <span>${escapeHtml(ASSIGNEE_LABELS[c.assignee][0])}</span>
+            <span class="chip chip--small chip--prong-${c.prong}">${iconFn()}${escapeHtml(meta.label)}</span>
+            <span class="meta">${escapeHtml(STAGE_LABELS[c.stage])}</span>
+            ${c.contactName ? `<span class="meta">${escapeHtml(c.contactName)}</span>` : ""}
             ${archived ? `<span class="chip chip--muted">Archived: ${escapeHtml(c.archivedReason)}</span>` : ""}
           </div>
         </button>
+        <div class="row-press">
+          <button type="button" class="press-btn" data-id="${c.id}"
+            aria-haspopup="menu" aria-expanded="false" aria-controls="press-menu-${c.id}"
+            aria-label="Actions for ${escapeHtml(c.org)}">
+            ${icons.plus()}
+          </button>
+          <div class="press-menu" id="press-menu-${c.id}" role="menu" aria-orientation="vertical" hidden>
+            <button type="button" role="menuitem" data-press-action="view">View</button>
+            <button type="button" role="menuitem" data-press-action="edit">Edit</button>
+            <button type="button" role="menuitem" data-press-action="history">History</button>
+          </div>
+        </div>
         ${archived ? `<div class="btn-row" style="margin-top: var(--sp-1)"><button class="btn btn--tonal btn--small" data-restore="${c.id}">Restore</button></div>` : ""}
       </li>`;
   }

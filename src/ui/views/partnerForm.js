@@ -1,5 +1,9 @@
+// The consolidated partner form (frontend-spec-v2.md section 6). Quick
+// Capture is retired; its "add fast, keep momentum" loop (save-and-add-
+// another + event-tag/prong carry-forward) now lives here, reached at
+// #/partners/new (add) and #/partners/:id/edit (edit).
 import { COPY } from "../copy.js";
-import { PRONG_META, STAGE_LABELS, ASSIGNEE_LABELS, DROP_REASONS } from "../constants.js";
+import { PRONG_META, STAGE_LABELS, DROP_REASONS } from "../constants.js";
 import { escapeHtml } from "../dom.js";
 import { todayStr, formatDisplayDate } from "../../store/dateUtil.js";
 import { startingPointDays, suggestedNextDate, rhythmPhrase } from "../../store/cadence.js";
@@ -8,10 +12,14 @@ import { looksLikeStudentPII } from "../../store/piiGuard.js";
 import { emptyContactDraft } from "../../store/validators.js";
 import { ValidationError } from "../../store/validators.js";
 
-export async function mount(main, ctx, params) {
-  const raw = params[0] || "new";
-  const [idOrNew, query] = raw.split("?");
-  const isRestoreFlow = query === "restore=1";
+// Carry-forward across "Save and add another" (the old quick-capture loop,
+// SC 3.3.7): module-scoped so it survives this view remounting itself.
+let carryForwardTag = "";
+let carryForwardProng = "community";
+
+export async function mount(main, ctx, params, opts = {}) {
+  const idOrNew = params[0] || "new";
+  const isRestoreFlow = opts.query?.restore === "1";
   const isNew = idOrNew === "new";
 
   const settings = await ctx.store.getSettings();
@@ -20,7 +28,7 @@ export async function mount(main, ctx, params) {
   const orgOptions = [...new Set([...allContacts, ...archivedContacts].map((c) => c.org))];
 
   let contact = isNew
-    ? emptyContactDraft({ assignee: settings.currentUser })
+    ? emptyContactDraft({ eventTag: carryForwardTag, prong: carryForwardProng })
     : await ctx.store.getContact(idOrNew);
 
   if (!contact) {
@@ -47,6 +55,10 @@ export async function mount(main, ctx, params) {
         <input type="text" id="f-contact-name" maxlength="80" value="${escapeHtml(contact.contactName)}">
       </div>
       <div class="field">
+        <label for="f-job-title">Job title</label>
+        <input type="text" id="f-job-title" maxlength="80" value="${escapeHtml(contact.jobTitle)}">
+      </div>
+      <div class="field">
         <label for="f-email">Email</label>
         <input type="email" id="f-email" value="${escapeHtml(contact.email)}">
       </div>
@@ -56,7 +68,7 @@ export async function mount(main, ctx, params) {
       </div>
       <fieldset class="field">
         <legend>Prong</legend>
-        <div class="segmented">
+        <div class="segmented segmented--small">
           ${["community", "school", "employer"].map((p) => `
             <label>
               <input type="radio" name="f-prong" value="${p}" ${contact.prong === p ? "checked" : ""} required>
@@ -74,12 +86,27 @@ export async function mount(main, ctx, params) {
         <label for="f-last-contact">Last conversation</label>
         <input type="date" id="f-last-contact" value="${contact.lastContactDate || ""}">
       </div>
-      <div class="field">
-        <label for="f-promise">What you promised or offered</label>
-        <textarea id="f-promise" maxlength="300">${escapeHtml(contact.promise)}</textarea>
-        <p class="field__help">${escapeHtml(COPY.piiFieldHelper)}</p>
-        <p class="field__warning" id="promise-warning" hidden></p>
-      </div>
+
+      <fieldset class="field event-fieldset">
+        <legend>Where you met (optional)</legend>
+        <div class="field">
+          <label for="f-event-tag">Event</label>
+          <input type="text" id="f-event-tag" maxlength="80" placeholder="e.g. State Fair 2026" value="${escapeHtml(contact.eventTag)}">
+        </div>
+        <div class="field">
+          <label for="f-event-talked">What you talked about</label>
+          <input type="text" id="f-event-talked" maxlength="200">
+          <p class="field__help">${escapeHtml(COPY.piiFieldHelper)}</p>
+          <p class="field__warning" id="talked-warning" hidden></p>
+        </div>
+        <div class="field">
+          <label for="f-promise">What you promised</label>
+          <input type="text" id="f-promise" maxlength="300" value="${escapeHtml(contact.promise)}">
+          <p class="field__help">${escapeHtml(COPY.piiFieldHelper)}</p>
+          <p class="field__warning" id="promise-warning" hidden></p>
+        </div>
+      </fieldset>
+
       <div class="field">
         <label for="f-promise-date">Promise due date (optional)</label>
         <input type="date" id="f-promise-date" value="${contact.promiseDueDate || ""}">
@@ -98,20 +125,18 @@ export async function mount(main, ctx, params) {
         <input type="number" id="f-cadence-override" min="1" max="365" value="${overrideDays ?? ""}" ${showOverrideInput ? "" : "hidden"} style="max-width:120px; margin-top:var(--sp-2)">
       </div>
       <div class="field">
-        <label for="f-assignee">Assignee</label>
-        <select id="f-assignee">
-          ${Object.keys(ASSIGNEE_LABELS).map((a) => `<option value="${a}" ${contact.assignee === a ? "selected" : ""}>${ASSIGNEE_LABELS[a]}</option>`).join("")}
-        </select>
-      </div>
-      <div class="field">
         <label for="f-notes">Notes</label>
         <textarea id="f-notes" maxlength="1000">${escapeHtml(contact.notes)}</textarea>
         <p class="field__help">${escapeHtml(COPY.piiFieldHelper)}</p>
         <p class="field__warning" id="notes-warning" hidden></p>
       </div>
 
+      ${isNew ? `
+      <div class="qc-preview" id="qc-preview"></div>` : ""}
+
       <div class="btn-row">
-        <button type="submit" class="btn btn--primary">${escapeHtml(COPY.save)}</button>
+        ${isNew ? `<button type="submit" class="btn btn--primary" id="save-and-add-another">${escapeHtml(COPY.saveAndAddAnother)}</button>` : ""}
+        <button type="submit" class="btn ${isNew ? "btn--tonal" : "btn--primary"}" id="save-btn">${escapeHtml(COPY.save)}</button>
         <a class="btn btn--link" href="#/partners">Cancel</a>
       </div>
       ${!isNew && contact.status === "active" ? `
@@ -151,12 +176,31 @@ export async function mount(main, ctx, params) {
       warning.textContent = flagged ? COPY.piiSoftWarning : "";
     });
   }
+  // Frederick finding 8: every freehand path gets the PII soft-warning, no
+  // gaps, including the new event-section fields.
   wirePIIWarning("f-promise", "promise-warning");
+  wirePIIWarning("f-event-talked", "talked-warning");
   wirePIIWarning("f-notes", "notes-warning");
 
   const nextDateInput = main.querySelector("#f-next-date");
   const nextDateError = main.querySelector("#next-date-error");
   const useSuggestedBtn = main.querySelector("#use-suggested");
+
+  // v2 (section 6, "Suggested first date"): a brand-new partner previews the
+  // default next-follow-up date, exactly like quick-capture did.
+  const previewEl = main.querySelector("#qc-preview");
+  if (isNew) {
+    const refreshPreview = () => {
+      const dateVal = nextDateInput.value || suggestedNextDate(contact, settings.cadenceDefaults);
+      const days = startingPointDays(contact, settings.cadenceDefaults);
+      previewEl.textContent = COPY.quickCaptureNextDatePreview(formatDisplayDate(dateVal, { withWeekday: true }), `in ${days} days`);
+    };
+    if (!nextDateInput.value) {
+      nextDateInput.value = suggestedNextDate(contact, settings.cadenceDefaults);
+    }
+    refreshPreview();
+    nextDateInput.addEventListener("change", refreshPreview);
+  }
 
   useSuggestedBtn.addEventListener("click", () => {
     const draft = readForm();
@@ -173,23 +217,31 @@ export async function mount(main, ctx, params) {
       ...contact,
       org: main.querySelector("#f-org").value.trim(),
       contactName: main.querySelector("#f-contact-name").value.trim(),
+      jobTitle: main.querySelector("#f-job-title").value.trim(),
       email: main.querySelector("#f-email").value.trim(),
       phone: main.querySelector("#f-phone").value.trim(),
       prong: prongEl ? prongEl.value : contact.prong,
       stage: stageSelect.value,
+      eventTag: main.querySelector("#f-event-tag").value.trim(),
       lastContactDate: main.querySelector("#f-last-contact").value || null,
       promise: main.querySelector("#f-promise").value.trim(),
       promiseDueDate: main.querySelector("#f-promise-date").value || null,
       nextFollowUpDate: nextDateInput.value || "",
-      assignee: main.querySelector("#f-assignee").value,
+      assignee: "niko", // v2: dormant, always stamped, never shown
       notes: main.querySelector("#f-notes").value.trim(),
       cadenceOverrideDays: overrideInput.hidden || overrideInput.value === "" ? null : Number(overrideInput.value),
     };
   }
 
+  let addAnother = false;
+  const saveAndAddBtn = main.querySelector("#save-and-add-another");
+  if (saveAndAddBtn) saveAndAddBtn.addEventListener("click", () => { addAnother = true; });
+  main.querySelector("#save-btn").addEventListener("click", () => { addAnother = false; });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const draft = readForm();
+    const talked = main.querySelector("#f-event-talked").value.trim();
 
     // INV-1, enforced here in the UI as fast feedback (the adapter also enforces it).
     if (draft.status !== "archived" && !draft.nextFollowUpDate) {
@@ -210,6 +262,7 @@ export async function mount(main, ctx, params) {
     draft.nextActionText = deriveNextActionText(draft);
 
     try {
+      let saved;
       if (isRestoreFlow) {
         await ctx.withLocalMutation(() => ctx.store.restoreContact(contact.id, draft.nextFollowUpDate));
         // Restore clears archived fields and sets the date on the store side;
@@ -217,12 +270,49 @@ export async function mount(main, ctx, params) {
         draft.status = "active";
         draft.archivedReason = "";
         draft.archivedAt = null;
-        await ctx.withLocalMutation(() => ctx.store.saveContact(draft));
+        saved = await ctx.withLocalMutation(() => ctx.store.saveContact(draft));
       } else {
-        await ctx.withLocalMutation(() => ctx.store.saveContact(draft));
+        saved = await ctx.withLocalMutation(() => ctx.store.saveContact(draft));
       }
-      ctx.announce(isNew ? `Saved. ${draft.org} added.` : `Saved changes to ${draft.org}.`);
-      ctx.navigate("#/partners");
+
+      // v2 section 6: if ANY event-section field was touched on a NEW
+      // partner, also create a "Met" activity. Never re-created on edit.
+      const eventTouched = isNew && (draft.eventTag || talked || draft.promise);
+      if (eventTouched) {
+        await ctx.withLocalMutation(() => ctx.store.saveActivity({
+          contactIds: [saved.id],
+          date: todayStr(),
+          title: talked ? `Met ${saved.org}: ${talked}` : `Met ${saved.org}`,
+          prong: saved.prong,
+          eventTag: saved.eventTag,
+          deliverableCode: null,
+          preEts: false,
+          status: "completed",
+          partnerTypes: [],
+          reportParagraph: "",
+          pasteTarget: "",
+          quarterKey: "",
+          assignee: "niko",
+          source: "quick-capture",
+          notes: talked,
+          archivedAt: null,
+        }));
+      }
+
+      if (isNew && addAnother) {
+        ctx.announce(COPY.quickCaptureSavedToast(saved.contactName || saved.org, formatDisplayDate(saved.nextFollowUpDate)));
+        carryForwardTag = draft.eventTag;
+        carryForwardProng = draft.prong;
+        await mount(main, ctx, ["new"], {});
+        main.querySelector("#f-org")?.focus();
+      } else {
+        ctx.announce(isNew ? `Saved. ${draft.org} added.` : `Saved changes to ${draft.org}.`);
+        // New (single Save, no add-another): back to the list, matching v1's
+        // partner-form behavior (unchanged by this delta). Edit: back to the
+        // character card, since that is now the screen an edit is reached
+        // from (View/Edit press-menus both point here after v2 section 3.1).
+        ctx.navigate(isNew ? "#/partners" : `#/partners/${saved.id}`);
+      }
     } catch (err) {
       if (err instanceof ValidationError) {
         nextDateError.hidden = false;

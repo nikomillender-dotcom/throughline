@@ -1,10 +1,12 @@
 import { COPY } from "../copy.js";
-import { PRONG_META, ASSIGNEE_LABELS } from "../constants.js";
+import { PRONG_META } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
 import { escapeHtml, collapseAndRemove } from "../dom.js";
 import { todayStr, formatDisplayDate, addDays, daysBetween, isBefore } from "../../store/dateUtil.js";
 import { advanceOnTouch } from "../../store/cadence.js";
 import { DROP_REASONS } from "../constants.js";
+
+const PROMISE_TRUNCATE_AT = 35;
 
 function buildMailto(contact) {
   const subject = `Following up: ${contact.org}`;
@@ -23,7 +25,9 @@ function buildMailto(contact) {
 
 export async function mount(main, ctx, params, opts = {}) {
   const settings = await ctx.store.getSettings();
-  const currentUserName = ASSIGNEE_LABELS[settings.currentUser] || "there";
+  // v2 (section 9.4): greeting name reads from settings.userName, replacing
+  // the retired currentUser/ASSIGNEE_LABELS lookup.
+  const currentUserName = settings.userName || "there";
   const today = todayStr();
 
   const allActive = await ctx.store.listContacts({ status: "active" });
@@ -44,7 +48,7 @@ export async function mount(main, ctx, params, opts = {}) {
 
     <div id="nudges"></div>
 
-    ${dueList.length === 0 ? emptyStateHTML(comingUp) : `<ul class="triage-queue" id="triage-queue"></ul>`}
+    ${dueList.length === 0 ? emptyStateHTML() : `<ul class="triage-queue" id="triage-queue"></ul>`}
 
     ${comingUp.length && dueList.length > 0 ? comingUpHTML(comingUp) : ""}
   `;
@@ -65,24 +69,16 @@ export async function mount(main, ctx, params, opts = {}) {
     for (const contact of dueList) {
       ul.appendChild(buildCardEl(contact));
     }
-  } else {
-    const btn = main.querySelector("#empty-add-partner");
-    if (btn) btn.addEventListener("click", () => ctx.navigate("#/partners/new"));
-    const btn2 = main.querySelector("#empty-log-event");
-    if (btn2) btn2.addEventListener("click", () => ctx.navigate("#/capture"));
   }
 
-  function emptyStateHTML(upcoming) {
-    const next = upcoming[0];
+  // v2 (section 2.1): the caught-up state is JUST one centered line with a
+  // small line-art icon above it. No buttons, no "Next up" line (the Add tab
+  // covers those now); centered both vertically and horizontally.
+  function emptyStateHTML() {
     return `
-      <div class="empty-state" id="empty-anchor" tabindex="-1">
+      <div class="empty-state empty-state--centered" id="empty-anchor" tabindex="-1">
         ${icons.checkedCard()}
         <h2>${escapeHtml(COPY.todayEmptyTitle)}</h2>
-        ${next ? `<p class="meta">${escapeHtml(COPY.todayEmptyNextUp(next.contactName || next.org, next.org, formatDisplayDate(next.nextFollowUpDate)))}</p>` : ""}
-        <div class="btn-row" style="justify-content:center; margin-top: var(--sp-3)">
-          <button class="btn btn--primary" id="empty-add-partner">${escapeHtml(COPY.addPartner)}</button>
-          <button class="btn btn--tonal" id="empty-log-event">${escapeHtml(COPY.logAnEvent)}</button>
-        </div>
       </div>
     `;
   }
@@ -159,6 +155,35 @@ export async function mount(main, ctx, params, opts = {}) {
     return `<span class="chip chip--prong-${prong}">${iconFn()}${escapeHtml(meta.label)}</span>`;
   }
 
+  /**
+   * v2 (section 2.2): short promises render as today (a static chip). Longer
+   * ones render as a truncated, tappable chip. "Promised: " is static text
+   * OUTSIDE the <button> (Frederick WATCH 12, SC 2.5.3 Label in Name): the
+   * button's accessible name is the promise text alone, so the visible
+   * "Promised: " prefix must never live inside it.
+   */
+  function promisePillHTML(contact) {
+    if (!contact.promise) return "";
+    const full = contact.promise;
+    if (full.length <= PROMISE_TRUNCATE_AT) {
+      return `<span class="chip chip--muted">Promised: ${escapeHtml(full)}</span>`;
+    }
+    const truncated = full.slice(0, PROMISE_TRUNCATE_AT).replace(/\s+$/, "");
+    return `Promised: <button type="button" class="chip chip--muted chip--expandable" data-promise-toggle aria-expanded="false" aria-label="${escapeHtml(full)}">${escapeHtml(truncated)}…</button>`;
+  }
+
+  function wirePromiseToggle(li, contact) {
+    const btn = li.querySelector("[data-promise-toggle]");
+    if (!btn) return;
+    const full = contact.promise;
+    const truncated = full.slice(0, PROMISE_TRUNCATE_AT).replace(/\s+$/, "") + "…";
+    btn.addEventListener("click", () => {
+      const expanded = btn.getAttribute("aria-expanded") === "true";
+      btn.setAttribute("aria-expanded", String(!expanded));
+      btn.textContent = expanded ? truncated : full;
+    });
+  }
+
   function renderCard(li, contact, mode) {
     li.className = `tri-card tri-card--${contact.prong}${isBefore(contact.nextFollowUpDate, today) ? " tri-card--overdue" : ""}`;
     const isDormant = contact.stage === "dormant";
@@ -174,12 +199,13 @@ export async function mount(main, ctx, params, opts = {}) {
         : `<p class="tri-card__action">${escapeHtml(contact.nextActionText)}</p>
            <div class="tri-card__status">
              ${statusPillHTML(contact)}
-             ${contact.promise ? `<span class="chip chip--muted">Promised: ${escapeHtml(contact.promise)}</span>` : ""}
+             ${promisePillHTML(contact)}
            </div>`}
       <div class="btn-row" id="tri-actions"></div>
       <div id="tri-panel"></div>
     `;
 
+    wirePromiseToggle(li, contact);
     const actions = li.querySelector("#tri-actions");
     const panel = li.querySelector("#tri-panel");
 
@@ -373,10 +399,11 @@ export async function mount(main, ctx, params, opts = {}) {
     await ctx.withLocalMutation(async () => {
       await ctx.store.saveContact({ ...contact, ...updates });
       await ctx.store.saveActivity({
-        contactId: contact.id,
+        contactIds: [contact.id], // v2: contactIds replaces contactId
         date: today,
         title: `Followed up with ${contact.org}`,
         prong: contact.prong,
+        eventTag: contact.eventTag || "",
         deliverableCode: null,
         preEts: false,
         status: "completed",
@@ -384,9 +411,10 @@ export async function mount(main, ctx, params, opts = {}) {
         reportParagraph: "",
         pasteTarget: "",
         quarterKey: "",
-        assignee: settingsNow.currentUser,
+        assignee: "niko", // v2: dormant, always stamped
         source: "triage",
         notes: "",
+        archivedAt: null,
       });
     });
     ctx.announce(COPY.loggedToast(formatDisplayDate(updates.nextFollowUpDate)));
