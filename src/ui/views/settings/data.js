@@ -8,9 +8,9 @@ export async function mount(main, ctx) {
     <h1>Data</h1>
     <button class="btn btn--ghost" id="clear-all-btn">Clear all data</button>
 
-    <dialog class="confirm-dialog" id="clear-dialog">
-      <h2>Clear all data</h2>
-      <p>This permanently erases every partner, activity, and setting on this device. This cannot be undone from within the app. Export a backup first if you are not sure.</p>
+    <dialog class="confirm-dialog" id="clear-dialog" aria-labelledby="clear-dialog-title" aria-describedby="clear-dialog-desc">
+      <h2 id="clear-dialog-title">Clear all data</h2>
+      <p id="clear-dialog-desc">This permanently erases every partner, activity, and setting on this device. This cannot be undone from within the app. Export a backup first if you are not sure.</p>
       <div class="field">
         <label for="erase-confirm-input">Type ERASE to confirm</label>
         <input type="text" id="erase-confirm-input" autocomplete="off">
