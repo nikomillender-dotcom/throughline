@@ -14,6 +14,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { config } from "../config.js";
 import { applySchemaMigrationV2 } from "./schemaMigrationV2.js";
+import { applySchemaMigrationV3 } from "./schemaMigrationV3.js";
 
 const schemaPath = fileURLToPath(new URL("./schema.sql", import.meta.url));
 
@@ -27,6 +28,7 @@ export function getDb() {
   const schema = fs.readFileSync(schemaPath, "utf8");
   _db.exec(schema);
   applySchemaMigrationV2(_db);
+  applySchemaMigrationV3(_db);
   return _db;
 }
 
@@ -37,6 +39,7 @@ export function openTestDb() {
   const schema = fs.readFileSync(schemaPath, "utf8");
   db.exec(schema);
   applySchemaMigrationV2(db);
+  applySchemaMigrationV3(db);
   return db;
 }
 

@@ -15,6 +15,16 @@
 // arrays themselves are unchanged (Assignee stays a closed set, dormant but
 // still validated), so the parity test's comparisons still hold byte for
 // byte.
+//
+// v2.1 addendum (backend-spec-v2.1.md section 6): PROMISE_STATUSES (the new
+// closed set), the activity.promise/promiseDueDate/promiseStatus checks, and
+// enforceInv9, the shared repair rule for INV-9 ("an Activity has
+// promiseStatus !== 'none' IFF promise !== ''"). Every route that writes an
+// activity's promise fields (saveActivity, updateActivityPromise, the
+// import/merge path) applies enforceInv9 to the candidate record BEFORE
+// calling validateActivity, so validateActivity's own INV-9 check is a
+// defense-in-depth safety net that should never actually fire in normal
+// operation.
 
 export class ValidationError extends Error {
   constructor(problems) {
@@ -30,6 +40,7 @@ export const ASSIGNEES = ["niko", "lokeya"];
 export const CONTACT_STATUSES = ["active", "archived"];
 export const ACTIVITY_STATUSES = ["completed", "groundwork"];
 export const ACTIVITY_SOURCES = ["triage", "quick-capture", "manual", "sequence"];
+export const PROMISE_STATUSES = ["none", "open", "kept", "cleared"]; // v2.1 NEW
 export const WEEKDAYS = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
 export const DELIVERABLE_CODES = [
   "CB-1", "CB-2", "CB-3", "CB-4", "CB-5",
@@ -127,6 +138,60 @@ export function validateContact(c) {
   return problems;
 }
 
+/**
+ * v2.1: validate the three promise fields together, including the INV-9
+ * cross-field consistency rule. Absent fields are treated as valid (they
+ * default to ""/null/"none" downstream), matching this file's existing
+ * eventTag/jobTitle "only validate if present" convention. Shared between
+ * validateActivity (embedded, whole-record writes: saveActivity, import
+ * merge) and the dedicated PATCH /api/activities/:id/promise endpoint
+ * (updateActivityPromise), so the rule has exactly one implementation.
+ */
+export function validatePromiseTriplet(a) {
+  const problems = [];
+  if (a.promise != null && (typeof a.promise !== "string" || a.promise.length > 280)) {
+    problems.push("promise must be 0 to 280 characters");
+  }
+  if (a.promiseDueDate != null && a.promiseDueDate !== "" && !isValidDateStr(a.promiseDueDate)) {
+    problems.push("promiseDueDate must be YYYY-MM-DD or null");
+  }
+  const promiseStatus = a.promiseStatus || "none";
+  if (!PROMISE_STATUSES.includes(promiseStatus)) {
+    problems.push(`promiseStatus must be one of ${PROMISE_STATUSES.join(", ")}`);
+  }
+  // INV-9: promiseStatus !== "none" IFF promise !== "". Every caller in this
+  // build applies enforceInv9 to the candidate record before this runs, so
+  // this is a defense-in-depth check, not the primary repair mechanism.
+  const hasPromise = typeof a.promise === "string" && a.promise !== "";
+  if (hasPromise && promiseStatus === "none") {
+    problems.push("promiseStatus must not be none when promise text is present (INV-9)");
+  }
+  if (!hasPromise && promiseStatus !== "none" && PROMISE_STATUSES.includes(promiseStatus)) {
+    problems.push("promiseStatus must be none when promise text is empty (INV-9)");
+  }
+  return problems;
+}
+
+/**
+ * v2.1 (S7, section 6): the shared INV-9 repair rule. Emptying the promise
+ * text ALWAYS forces promiseStatus="none"/promiseDueDate=null (never
+ * rejected: this is the safe, lossless direction). A non-empty promise with
+ * no explicit status (or promiseStatus omitted/"none") defaults to "open"
+ * rather than silently discarding the typed text. Pure function; callers
+ * (routes, merge.js, migrate2to3) apply this to a candidate record BEFORE
+ * validating/persisting it.
+ */
+export function enforceInv9(a) {
+  const promise = typeof a.promise === "string" ? a.promise : "";
+  if (promise === "") {
+    return { ...a, promise: "", promiseStatus: "none", promiseDueDate: null };
+  }
+  if (!a.promiseStatus || a.promiseStatus === "none") {
+    return { ...a, promise, promiseStatus: "open" };
+  }
+  return { ...a, promise };
+}
+
 export function validateActivity(a) {
   const problems = [];
   if (!a || typeof a !== "object") return ["not an object"];
@@ -167,6 +232,8 @@ export function validateActivity(a) {
   if (a.id != null && !isValidUuid(a.id)) {
     problems.push("id must be a well-formed UUID v4");
   }
+  // v2.1: promise/promiseDueDate/promiseStatus + INV-9 (section 6).
+  problems.push(...validatePromiseTriplet(a));
   return problems;
 }
 
@@ -176,7 +243,7 @@ export function defaultCadenceDefaults() {
 
 export function defaultSettings() {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3, // v2.1: the promise data model (Activity gains promise/promiseDueDate/promiseStatus).
     userName: "Niko", // v2: free text, 1..8 code points, replaces currentUser (Assignee).
     lastBackupAt: null,
     lastSyncAt: null,

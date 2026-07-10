@@ -13,8 +13,35 @@
 // capped: promote to eventTag ONLY when notes match the EXACT quick-capture
 // shape (starts with "Event: ", single line, remainder <= 80 chars).
 // Anything else leaves notes untouched.
+//
+// migrate2to3: the schemaVersion 2 -> 3 content upgrade (backend-spec-v2.1.md
+// section 4, the promise data model), added this round. Three DISTINCT
+// version constants on purpose, never one shared "current version" symbol
+// reused for different gates (a real risk: services/workspaceMigration.js's
+// existing v1->v2 content-migration gate must keep targeting exactly 2 even
+// though the workspace's overall CURRENT_SCHEMA_VERSION is now 3):
+//   - SCHEMA_VERSION_2: the exact target of migrate1to2 and of
+//     workspaceMigration.js's per-workspace content gate.
+//   - SCHEMA_VERSION_3: the exact target of migrate2to3 and of
+//     workspaceMigrationV3.js's per-workspace content gate.
+//   - CURRENT_SCHEMA_VERSION: the latest overall version (3), used by
+//     services/merge.js's "reject anything newer than we support" gate and
+//     as the terminal state of the migrateUp chain.
+import { newId } from "./uuid.js";
+import { nowISO, todayStr } from "./dateUtil.js";
+import { quarterKeyFor } from "./quarterUtil.js";
+import { enforceInv9 } from "./validators.js";
+import {
+  pickMostRecentNonePromiseActivity,
+  pickOpenPromiseProjection,
+  buildSyntheticCarryOverActivity,
+} from "./promiseRules.js";
+import { bumpIfChanged } from "./calendarSequence.js";
+
 export const EVENT_PREFIX = "Event: ";
-export const CURRENT_SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION_2 = 2;
+export const SCHEMA_VERSION_3 = 3;
+export const CURRENT_SCHEMA_VERSION = SCHEMA_VERSION_3;
 
 /** Truncate a string to 8 Unicode code points (not UTF-16 units), so a simple
  * emoji counts as 1 the same way both client and server agree it should
@@ -105,8 +132,125 @@ export function migrate1to2(file) {
   if (!file || file.schemaVersion !== 1) return file;
   return {
     ...file,
-    schemaVersion: CURRENT_SCHEMA_VERSION,
+    schemaVersion: SCHEMA_VERSION_2,
     contacts: (file.contacts || []).map(migrateContactRecord),
     activities: (file.activities || []).map(migrateActivityRecord),
+  };
+}
+
+// ============================================================
+// migrate2to3 (backend-spec-v2.1.md section 4): the promise data model.
+// ============================================================
+
+/**
+ * v2.1 field defaults (section 4 step 1): every activity gets
+ * promise/promiseDueDate/promiseStatus if absent. Applies enforceInv9
+ * defensively at the end (the defaults themselves are already INV-9
+ * consistent by construction, this is belt-and-suspenders).
+ */
+export function migrateActivityRecordV3(a) {
+  const withDefaults = {
+    ...a,
+    promise: a.promise !== undefined ? a.promise : "",
+    promiseDueDate: a.promiseDueDate !== undefined ? a.promiseDueDate : null,
+    promiseStatus: a.promiseStatus !== undefined ? a.promiseStatus : "none",
+  };
+  return enforceInv9(withDefaults);
+}
+
+/**
+ * Migrate a whole v2-shaped StoreFile to v3 shape (backend-spec-v2.1.md
+ * section 4): (1) field defaults on every activity, (2) lossless carry-over
+ * of each contact's existing (pre-v2.1) `promise` onto its most-recent
+ * eligible activity or a synthetic carry-over activity, idempotent via the
+ * "already carried" guard, (3) recompute the promise projection for every
+ * contact (reproduces the carried values exactly, so step 2 is lossless),
+ * reconciling nextFollowUpDate per INV-6 and bumping icsSequence/
+ * calendarDirty when it changes (S3). A no-op (returns the file unchanged)
+ * for anything not at schemaVersion 2, so it is safe to call defensively
+ * without an outer gate, same convention as migrate1to2.
+ *
+ * S4: steps 2 and 3 are built ENTIRELY from the shared pure functions in
+ * src/lib/promiseRules.js and src/lib/calendarSequence.js, the same ones
+ * src/services/promiseProjection.js (the live DB-backed projection) calls,
+ * so there is exactly one implementation of each pinned rule on the server
+ * side. src/services/workspaceMigrationV3.js reuses THIS function directly
+ * (not a re-implementation) against a workspace's own resident DB rows,
+ * treated as a StoreFile, so the JSON-import path and the resident-content
+ * path are provably byte-identical to each other (literally the same call).
+ */
+export function migrate2to3(file) {
+  if (!file || file.schemaVersion !== 2) return file;
+
+  const activities = (file.activities || []).map(migrateActivityRecordV3);
+  const contacts = file.contacts || [];
+  const today = todayStr();
+
+  // Step 2: carry over each contact's existing `promise` onto an activity.
+  for (const contact of contacts) {
+    if (!contact.promise) continue; // nothing to carry
+
+    const alreadyCarried = activities.some(
+      (act) =>
+        !act.archivedAt &&
+        act.promiseStatus === "open" &&
+        act.promise === contact.promise &&
+        Array.isArray(act.contactIds) &&
+        act.contactIds.includes(contact.id)
+    );
+    if (alreadyCarried) continue;
+
+    const candidates = activities.filter(
+      (act) =>
+        !act.archivedAt &&
+        act.promiseStatus === "none" &&
+        Array.isArray(act.contactIds) &&
+        act.contactIds.includes(contact.id)
+    );
+    const target = pickMostRecentNonePromiseActivity(candidates);
+    if (target) {
+      target.promise = contact.promise;
+      target.promiseDueDate = contact.promiseDueDate ?? null;
+      target.promiseStatus = "open";
+    } else {
+      activities.push(buildSyntheticCarryOverActivity({ contact, today, newId, nowISO, quarterKeyFor }));
+    }
+  }
+
+  // Step 3: recompute the projection for every contact against the
+  // now-updated activity set; reconcile nextFollowUpDate (INV-6) and bump
+  // icsSequence/calendarDirty when it changes (S3).
+  const newContacts = contacts.map((contact) => {
+    const attached = activities.filter(
+      (act) =>
+        !act.archivedAt &&
+        act.promiseStatus === "open" &&
+        Array.isArray(act.contactIds) &&
+        act.contactIds.includes(contact.id)
+    );
+    const pick = pickOpenPromiseProjection(attached);
+    const newPromise = pick ? pick.promise : "";
+    const newPromiseDueDate = pick ? pick.promiseDueDate ?? null : null;
+
+    let nextFollowUpDate = contact.nextFollowUpDate;
+    if (newPromiseDueDate) nextFollowUpDate = newPromiseDueDate;
+
+    const bump = bumpIfChanged(contact.nextFollowUpDate, contact.icsSequence, nextFollowUpDate);
+
+    return {
+      ...contact,
+      promise: newPromise,
+      promiseDueDate: newPromiseDueDate,
+      nextFollowUpDate,
+      icsSequence: bump.changed ? bump.icsSequence : contact.icsSequence,
+      calendarDirty: bump.changed ? true : contact.calendarDirty,
+    };
+  });
+
+  return {
+    ...file,
+    schemaVersion: SCHEMA_VERSION_3,
+    activities,
+    contacts: newContacts,
   };
 }

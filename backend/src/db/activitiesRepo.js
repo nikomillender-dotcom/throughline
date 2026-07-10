@@ -26,6 +26,12 @@ function rowToActivity(db, workspaceId, row) {
     assignee: row.assignee,
     source: row.source,
     notes: decryptField(row.notes_enc),
+    // v2.1 (B2): promise_enc is a BLOB, field-encrypted exactly like
+    // notes_enc, decrypted here at the DTO boundary. promiseDueDate/
+    // promiseStatus are plaintext (a date and a closed enum, not PII).
+    promise: decryptField(row.promise_enc),
+    promiseDueDate: row.promise_due_date,
+    promiseStatus: row.promise_status,
     archivedAt: row.archived_at,
     createdAt: row.created_at,
     lastModified: row.last_modified,
@@ -100,23 +106,52 @@ export function upsert(db, workspaceId, a) {
     `INSERT INTO activities (
       id, workspace_id, date, title, prong, event_tag, deliverable_code, pre_ets, status,
       partner_types, report_paragraph, paste_target, quarter_key, assignee, source, notes_enc,
+      promise_enc, promise_due_date, promise_status,
       archived_at, created_at, last_modified
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(workspace_id, id) DO UPDATE SET
       date=excluded.date, title=excluded.title, prong=excluded.prong, event_tag=excluded.event_tag,
       deliverable_code=excluded.deliverable_code, pre_ets=excluded.pre_ets, status=excluded.status,
       partner_types=excluded.partner_types, report_paragraph=excluded.report_paragraph,
       paste_target=excluded.paste_target, quarter_key=excluded.quarter_key, assignee=excluded.assignee,
-      source=excluded.source, notes_enc=excluded.notes_enc, archived_at=excluded.archived_at,
-      last_modified=excluded.last_modified`
+      source=excluded.source, notes_enc=excluded.notes_enc,
+      promise_enc=excluded.promise_enc, promise_due_date=excluded.promise_due_date, promise_status=excluded.promise_status,
+      archived_at=excluded.archived_at, last_modified=excluded.last_modified`
   ).run(
     a.id, workspaceId, a.date, a.title, a.prong, a.eventTag || "", a.deliverableCode, a.preEts ? 1 : 0, a.status,
     JSON.stringify(a.partnerTypes || []), a.reportParagraph || "", a.pasteTarget || "", a.quarterKey,
-    a.assignee, a.source, encryptField(a.notes), a.archivedAt || null,
-    a.createdAt, a.lastModified
+    a.assignee, a.source, encryptField(a.notes),
+    encryptField(a.promise), a.promiseDueDate ?? null, a.promiseStatus || "none",
+    a.archivedAt || null, a.createdAt, a.lastModified
   );
   setContactIds(db, workspaceId, a.id, a.contactIds);
   return get(db, workspaceId, a.id);
+}
+
+/** v2.1 NEW (updateActivityPromise): edits ONLY the promise fields on an
+ * existing activity, bumps lastModified, never creates. */
+export function updatePromise(db, workspaceId, id, promise, promiseDueDate, promiseStatus, lastModified) {
+  db.prepare(
+    "UPDATE activities SET promise_enc = ?, promise_due_date = ?, promise_status = ?, last_modified = ? WHERE workspace_id = ? AND id = ?"
+  ).run(encryptField(promise), promiseDueDate ?? null, promiseStatus, lastModified, workspaceId, id);
+  return get(db, workspaceId, id);
+}
+
+/**
+ * v2.1 NEW: every non-archived, promiseStatus==='open' activity attached to
+ * one contact (INV-9's projection source set). Used by
+ * src/services/promiseProjection.js; the caller applies the tie-break
+ * (src/lib/promiseRules.js pickOpenPromiseProjection).
+ */
+export function openPromiseActivitiesForContact(db, workspaceId, contactId) {
+  const rows = db
+    .prepare(
+      `SELECT a.* FROM activities a
+       JOIN activity_contacts ac ON ac.workspace_id = a.workspace_id AND ac.activity_id = a.id
+       WHERE a.workspace_id = ? AND ac.contact_id = ? AND a.archived_at IS NULL AND a.promise_status = 'open'`
+    )
+    .all(workspaceId, contactId);
+  return rows.map((row) => rowToActivity(db, workspaceId, row));
 }
 
 export function listAll(db, workspaceId) {

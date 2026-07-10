@@ -1,4 +1,4 @@
--- Throughline backend schema (schemaVersion 2). Enum columns are CHECK-
+-- Throughline backend schema (schemaVersion 3). Enum columns are CHECK-
 -- constrained at the database level (backend-spec-v2.md section 3) in
 -- addition to the application-level validation in src/lib/validators.js
 -- (belt and suspenders, per INV-7). Every workspace-scoped table's primary
@@ -13,6 +13,20 @@
 -- checks so it is a no-op against a database already on this shape. See that
 -- file for the full upgrade story; this file never DROPs a legacy column,
 -- so an operator always has the raw pre-upgrade data to fall back to.
+--
+-- v2.1 note (backend-spec-v2.1.md section 2.5, B2): the same story repeats
+-- for activities.promise_enc/promise_due_date/promise_status, brought up on
+-- an already-deployed v2 database by src/db/schemaMigrationV3.js. The
+-- cross-column INV-9 CHECK on the activities table below (promise_status
+-- consistent with promise_enc) is a FRESH-INSTALL-ONLY guarantee: SQLite's
+-- ALTER TABLE ADD COLUMN cannot add a table-level, multi-column CHECK
+-- constraint without a full table rebuild, and this codebase's stated policy
+-- (see schemaMigrationV2.js) is to never do a destructive-shaped ALTER. So
+-- an already-deployed v2 database gets the columns via ALTER (with a
+-- column-level enum CHECK on promise_status alone) but relies on
+-- application-level enforcement (src/lib/validators.js enforceInv9, applied
+-- on every write path) for the cross-column INV-9 guarantee. The test suite
+-- runs against this fresh-install shape, so the CHECK is exercised there.
 
 PRAGMA foreign_keys = ON;
 
@@ -46,7 +60,7 @@ CREATE TABLE IF NOT EXISTS sessions (
 -- its next GET /api/bootstrap (services/workspaceMigration.js).
 CREATE TABLE IF NOT EXISTS settings (
   workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
-  schema_version INTEGER NOT NULL DEFAULT 2,
+  schema_version INTEGER NOT NULL DEFAULT 3,
   user_name TEXT NOT NULL DEFAULT 'Niko',
   last_backup_at TEXT,
   last_sync_at TEXT,
@@ -118,10 +132,24 @@ CREATE TABLE IF NOT EXISTS activities (
   assignee TEXT NOT NULL CHECK (assignee IN ('niko','lokeya')),
   source TEXT NOT NULL CHECK (source IN ('triage','quick-capture','manual','sequence')),
   notes_enc BLOB,
+  -- v2.1 (backend-spec-v2.1.md section 2.5, B2 BLOCKER): promise is freehand
+  -- PII of the exact same class as notes, so it is field-encrypted at rest
+  -- EXACTLY like notes_enc, never a plaintext `promise TEXT` column.
+  -- promise_due_date/promise_status are a date and a closed enum, not PII,
+  -- stored plaintext (matching contacts.promise_due_date).
+  promise_enc BLOB,
+  promise_due_date TEXT,
+  promise_status TEXT NOT NULL DEFAULT 'none' CHECK (promise_status IN ('none','open','kept','cleared')),
   archived_at TEXT,
   created_at TEXT NOT NULL,
   last_modified TEXT NOT NULL,
-  PRIMARY KEY (workspace_id, id)
+  PRIMARY KEY (workspace_id, id),
+  -- INV-9: promiseStatus != 'none' IFF promise is non-empty. promise_enc is
+  -- NULL exactly when the plaintext was "" (encryptField's stated contract),
+  -- so "promise_enc IS NULL" is the DB-level stand-in for "promise === ''"
+  -- without ever decrypting inside a CHECK. Fresh-install only (see header).
+  CHECK ((promise_status = 'none' AND promise_enc IS NULL)
+      OR (promise_status != 'none' AND promise_enc IS NOT NULL))
 );
 
 CREATE INDEX IF NOT EXISTS idx_activities_ws_quarter ON activities(workspace_id, quarter_key);
