@@ -27,7 +27,7 @@ async function main() {
   await page.type("#f-email", "kb@example.org");
   await page.click("input[name='f-prong'][value='community']");
   await page.evaluate((v) => { document.getElementById("f-next-date").value = v; }, localDateStr());
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await page.waitForFunction(() => location.hash === "#/partners");
 
   await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
@@ -66,13 +66,17 @@ async function main() {
   console.log("Queue count after Not yet (should be unchanged, 1):", cardCountAfterNotYet);
 
   // ---- Archived restore requires a date (INV-1) ----
+  // v2: a row tap opens the character card now (section 3.1); Archive lives
+  // in the card's footer (section 5), not the edit form's "Drop this partner".
   await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
-  await page.click(".partner-row");
-  await page.waitForSelector("#archive-btn");
-  await page.click("#archive-btn");
-  await page.waitForSelector('input[name="archive-reason"]');
-  await page.click('input[name="archive-reason"][value="Handed off"]');
-  await page.click("#confirm-archive");
+  await page.waitForSelector(".partner-row[data-open]");
+  const restoreId = await page.$eval(".partner-row[data-open]", (el) => el.dataset.open);
+  await page.goto(BASE + `/index.html#/partners/${restoreId}`, { waitUntil: "networkidle0" });
+  await page.waitForSelector("#archive-card-btn");
+  await page.click("#archive-card-btn");
+  await page.waitForSelector('input[name="card-archive-reason"]');
+  await page.click('input[name="card-archive-reason"][value="Handed off"]');
+  await page.click("#confirm-card-archive");
   await page.waitForFunction(() => location.hash === "#/partners");
 
   const showArchived = await page.$("#show-archived");
@@ -85,15 +89,19 @@ async function main() {
 
   // Try to save WITHOUT a date first (simulate clearing it) to confirm INV-1 blocks it.
   await page.evaluate(() => { document.getElementById("f-next-date").value = ""; });
-  await page.click("#partner-form button[type=submit]");
+  await page.click("#save-btn");
   await new Promise((r) => setTimeout(r, 200));
   const errorShown = await page.$eval("#next-date-error", (el) => ({ hidden: el.hidden, text: el.textContent }));
   console.log("Restore without a date blocked with error:", errorShown);
 
   // Now use the suggested date and confirm restore succeeds.
+  // v2: saving an EXISTING partner (including a restore) lands back on the
+  // character card now (section 3.1's press-menu makes the card "home"),
+  // not the flat list.
   await page.click("#use-suggested");
-  await page.click("#partner-form button[type=submit]");
-  await page.waitForFunction(() => location.hash === "#/partners");
+  await page.click("#save-btn");
+  await page.waitForFunction(() => location.hash.startsWith("#/partners/"), { timeout: 5000 });
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   const archivedStillShown = await page.$$eval(".partner-row--archived", (els) => els.length);
   console.log("Archived rows remaining after restore (should be 0):", archivedStillShown);
 
