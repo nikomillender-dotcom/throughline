@@ -16,8 +16,9 @@ export function confirmDialog({ title, confirmLabel = "Delete", cancelLabel = "C
     const lastFocused = document.activeElement;
     const dialog = document.createElement("dialog");
     dialog.className = "confirm-dialog";
+    dialog.setAttribute("aria-labelledby", "confirm-dialog-title");
     dialog.innerHTML = `
-      <h2>${escapeHtml(title)}</h2>
+      <h2 id="confirm-dialog-title">${escapeHtml(title)}</h2>
       <div class="btn-row">
         <button type="button" class="btn btn--ghost" id="confirm-dialog-yes">${escapeHtml(confirmLabel)}</button>
         <button type="button" class="btn btn--link" id="confirm-dialog-no">${escapeHtml(cancelLabel)}</button>

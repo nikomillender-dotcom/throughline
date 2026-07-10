@@ -125,15 +125,15 @@ export class HttpDataStore {
 
     // v2 leftover 5.1: after bootstrap, check if a migration ran and cache
     // the result for the composition root to render a one-time panel.
+    // The result is counts-only (numbers, not arrays) per Frederick B1:
+    // { added: N, updated: N, conflicts: N, needsFix: N }.
     try {
       const migResult = await this._json("/api/migration/last-result");
       if (migResult && migResult.migrated && migResult.result) {
         const r = migResult.result;
-        const hasContent =
-          (r.added && r.added.length > 0) ||
-          (r.updated && r.updated.length > 0) ||
-          (r.conflicts && r.conflicts.length > 0) ||
-          (r.needsFix && r.needsFix.length > 0);
+        // Handles both counts (numbers) and legacy full-result (arrays)
+        const val = (v) => typeof v === "number" ? v : (Array.isArray(v) ? v.length : 0);
+        const hasContent = val(r.added) > 0 || val(r.updated) > 0 || val(r.conflicts) > 0 || val(r.needsFix) > 0;
         if (hasContent) {
           this._lastMigrationResult = migResult;
         }

@@ -298,7 +298,7 @@ test("userName: 1..8 Unicode code points enforced server-side, emoji count as 1 
   assert.equal(normal.status, 200);
 });
 
-test("GET /api/migration/last-result: returns the staged migration's MergeResult once, seeds userName, then migrated:false after acknowledge", async (t) => {
+test("GET /api/migration/last-result: returns counts-only (B1), seeds userName, then migrated:false after acknowledge", async (t) => {
   const { db, baseUrl, close } = await startTestServer();
   t.after(close);
   const { workspaceId, email, password } = await seedWorkspace(db);
@@ -308,6 +308,7 @@ test("GET /api/migration/last-result: returns the staged migration's MergeResult
   const beforeResult = await (await client.get("/api/migration/last-result")).json();
   assert.deepEqual(beforeResult, { migrated: false, ranAt: null, result: null });
 
+  const contactId = uuid();
   const v1File = {
     app: "throughline", schemaVersion: 1, exportedAt: nowISO(),
     settings: {
@@ -316,8 +317,10 @@ test("GET /api/migration/last-result: returns the staged migration's MergeResult
       alarmTime: "09:00", timezone: "America/Chicago", onboardedAt: null, reviewDay: "MO",
     },
     contacts: [{
-      id: uuid(), org: "Trial Org", contactName: "", email: "", phone: "", prong: "community",
-      stage: "new", lastContactDate: null, promise: "", promiseDueDate: null, nextFollowUpDate: "2026-07-20",
+      id: contactId, org: "Trial Org", contactName: "Secret Name", email: "secret@example.com",
+      phone: "555-SECRET", prong: "community",
+      stage: "new", lastContactDate: null, promise: "Promised them the moon", promiseDueDate: null,
+      nextFollowUpDate: "2026-07-20",
       nextActionText: "", assignee: "niko", notes: "Event: Trial Migration Fair", status: "active",
       archivedReason: "", archivedAt: null, sequenceId: null, sequenceStep: null, cadenceOverrideDays: null,
       icsSequence: 0, calendarDirty: false, createdAt: nowISO(), lastModified: nowISO(),
@@ -331,11 +334,32 @@ test("GET /api/migration/last-result: returns the staged migration's MergeResult
   const afterResult = await (await client.get("/api/migration/last-result")).json();
   assert.equal(afterResult.migrated, true);
   assert.ok(afterResult.ranAt);
-  assert.equal(afterResult.result.added.length, 1);
+  // B1 fix: result is now counts (numbers), not full arrays
+  assert.equal(afterResult.result.added, 1, "result.added is a count, not an array");
+  assert.equal(typeof afterResult.result.added, "number", "added is a number, not an array");
 
   // v2 section 6.5: the trial owner's first migration seeds userName.
   const settingsAfter = await (await client.get("/api/settings")).json();
   assert.equal(settingsAfter.userName, "Lokeya");
+
+  // Frederick B1: NO contact field values or labels appear ANYWHERE in
+  // audit_log or migration_results for this workspace. This is the
+  // load-bearing PII sweep.
+  const auditRows = db.prepare("SELECT meta_json FROM audit_log WHERE workspace_id = ?").all(workspaceId);
+  const migrationRows = db.prepare("SELECT result_json FROM migration_results WHERE workspace_id = ?").all(workspaceId);
+  const allStoredText = [
+    ...auditRows.map(r => r.meta_json || ""),
+    ...migrationRows.map(r => r.result_json || ""),
+  ].join(" ");
+  // These field values must NEVER appear in any log sink
+  const forbidden = ["Secret Name", "secret@example.com", "555-SECRET", "Promised them the moon", "Trial Migration Fair"];
+  for (const val of forbidden) {
+    assert.equal(allStoredText.includes(val), false,
+      `B1: "${val}" must never appear in audit_log or migration_results`);
+  }
+  // The label "Trial Org (Secret Name)" must also not appear
+  assert.equal(allStoredText.includes("Trial Org (Secret Name)"), false,
+    "B1: partner label must never appear in audit_log or migration_results");
 
   const ackResult = await (await client.get("/api/migration/last-result?acknowledge=1")).json();
   assert.equal(ackResult.migrated, false);

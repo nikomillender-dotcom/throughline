@@ -14,15 +14,10 @@
 
 const EVENT_PREFIX = "Event: ";
 
-function isQuickCaptureEventNote(notes) {
-  if (typeof notes !== "string") return false;
-  if (!notes.startsWith(EVENT_PREFIX)) return false;
-  if (notes.includes("\n") || notes.includes("\r")) return false; // must be a single line
-  const remainder = notes.slice(EVENT_PREFIX.length);
-  return remainder.length > 0 && remainder.length <= 80;
-}
-
-/** Promotes notes -> eventTag ONLY on an exact quick-capture-shape match; otherwise leaves notes alone. */
+/** Promotes notes -> eventTag ONLY on an exact quick-capture-shape match;
+ *  otherwise leaves notes alone. Returns { eventTag, notes }.
+ *  MUST be byte-identical in logic to backend/src/lib/migrate.js
+ *  backfillEventTagFromNotes (Frederick S2). */
 function backfillEventTag(record) {
   const notes = typeof record.notes === "string" ? record.notes : "";
   if (record.eventTag) {
@@ -30,11 +25,12 @@ function backfillEventTag(record) {
     // that slipped through); never overwrite it.
     return { ...record, eventTag: record.eventTag };
   }
-  if (isQuickCaptureEventNote(notes)) {
-    const tag = notes.slice(EVENT_PREFIX.length).trim().slice(0, 80); // defensively hard-capped
-    return { ...record, eventTag: tag, notes: "" };
-  }
-  return { ...record, eventTag: "" };
+  if (!notes.startsWith(EVENT_PREFIX)) return { ...record, eventTag: "" };
+  if (notes.includes("\n") || notes.includes("\r")) return { ...record, eventTag: "" }; // multi-line: not the quick-capture shape
+  const remainder = notes.slice(EVENT_PREFIX.length).trim();
+  if (remainder.length === 0 || remainder.length > 80) return { ...record, eventTag: "" }; // empty or over-length: not the safe shape
+  const tag = remainder.slice(0, 80); // defensively hard-capped
+  return { ...record, eventTag: tag, notes: "" };
 }
 
 const CURRENT_USER_DISPLAY = { niko: "Niko", lokeya: "Lokeya" };

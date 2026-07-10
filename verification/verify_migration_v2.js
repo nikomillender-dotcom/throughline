@@ -95,6 +95,60 @@ const V1_FIXTURE = {
       createdAt: "2026-06-25T08:00:00.000Z",
       lastModified: "2026-06-25T08:30:00.000Z",
     },
+    // S2 parity edge: 80 non-space chars + trailing spaces (trim-then-check)
+    {
+      id: "cccc3333-cccc-4ccc-8ccc-cccccccccccc",
+      org: "S2 Trailing Spaces Org",
+      contactName: "",
+      email: "",
+      phone: "",
+      prong: "employer",
+      stage: "new",
+      lastContactDate: null,
+      promise: "",
+      promiseDueDate: null,
+      nextFollowUpDate: "2026-07-20",
+      nextActionText: "",
+      assignee: "niko",
+      notes: "Event: " + "A".repeat(80) + "     ",
+      status: "active",
+      archivedReason: "",
+      archivedAt: null,
+      sequenceId: null,
+      sequenceStep: null,
+      cadenceOverrideDays: null,
+      icsSequence: 0,
+      calendarDirty: false,
+      createdAt: "2026-06-26T08:00:00.000Z",
+      lastModified: "2026-06-26T08:00:00.000Z",
+    },
+    // S2 parity edge: prefix-only "Event: " (empty remainder)
+    {
+      id: "dddd4444-dddd-4ddd-8ddd-dddddddddddd",
+      org: "S2 Empty Remainder Org",
+      contactName: "",
+      email: "",
+      phone: "",
+      prong: "community",
+      stage: "new",
+      lastContactDate: null,
+      promise: "",
+      promiseDueDate: null,
+      nextFollowUpDate: "2026-07-20",
+      nextActionText: "",
+      assignee: "niko",
+      notes: "Event: ",
+      status: "active",
+      archivedReason: "",
+      archivedAt: null,
+      sequenceId: null,
+      sequenceStep: null,
+      cadenceOverrideDays: null,
+      icsSequence: 0,
+      calendarDirty: false,
+      createdAt: "2026-06-27T08:00:00.000Z",
+      lastModified: "2026-06-27T08:00:00.000Z",
+    },
   ],
   activities: [
     {
@@ -189,6 +243,19 @@ async function testClientMigration() {
     "Contact B: notes LEFT COMPLETELY UNTOUCHED (freehand, >80 chars)"
   );
   assert(contactB.eventTag === "", "Contact B: eventTag left empty (never promotes a non-shape match)");
+
+  // S2 parity: trailing spaces on an 80-char remainder -> trim first, then promote
+  const contactC = migrated.contacts.find(c => c.id === "cccc3333-cccc-4ccc-8ccc-cccccccccccc");
+  assert(contactC.eventTag === "A".repeat(80),
+    "S2 parity: trailing spaces trimmed, 80-char remainder promotes");
+  assert(contactC.notes === "", "S2 parity: notes wiped on promote");
+
+  // S2 parity: prefix-only "Event: " (empty remainder) -> never promotes
+  const contactD = migrated.contacts.find(c => c.id === "dddd4444-dddd-4ddd-8ddd-dddddddddddd");
+  assert(contactD.eventTag === "",
+    "S2 parity: empty remainder never promotes");
+  assert(contactD.notes === "Event: ",
+    "S2 parity: prefix-only note preserved untouched");
 
   // Activity X: contactId (scalar) -> contactIds[] (array)
   const actX = migrated.activities.find(a => a.id === "xxxx3333-xxxx-4xxx-8xxx-xxxxxxxxxxxx");

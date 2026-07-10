@@ -299,11 +299,13 @@ async function continueBootAfterAuth(bootEl) {
     migPanel.className = "nudge-card";
     migPanel.setAttribute("role", "status");
     const r = store.lastMigrationResult.result;
+    // Handles both counts (numbers, per Frederick B1) and legacy arrays
+    const val = (v) => typeof v === "number" ? v : (Array.isArray(v) ? v.length : 0);
     const counts = [];
-    if (r.added && r.added.length) counts.push(`${r.added.length} added`);
-    if (r.updated && r.updated.length) counts.push(`${r.updated.length} updated`);
-    if (r.conflicts && r.conflicts.length) counts.push(`${r.conflicts.length} conflicts`);
-    if (r.needsFix && r.needsFix.length) counts.push(`${r.needsFix.length} need review`);
+    if (val(r.added)) counts.push(`${val(r.added)} added`);
+    if (val(r.updated)) counts.push(`${val(r.updated)} updated`);
+    if (val(r.conflicts)) counts.push(`${val(r.conflicts)} conflicts`);
+    if (val(r.needsFix)) counts.push(`${val(r.needsFix)} need review`);
     const summary = counts.length ? ` (${counts.join(", ")})` : "";
     migPanel.innerHTML =
       `<p>We brought your trial data over${escapeHtml(summary)}.</p>` +

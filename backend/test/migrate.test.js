@@ -66,6 +66,36 @@ test("backfillEventTagFromNotes: a remainder at exactly 80 chars promotes; 81 do
   assert.equal(at81.notes, exactly81);
 });
 
+// Frederick S2 parity fixtures: these edge cases must produce identical results
+// in both the client (src/store/migrate.js) and backend (src/lib/migrate.js).
+test("S2 parity: trailing spaces on an 80-char remainder -> trim first, then check length (promotes)", () => {
+  const input = "Event: " + "A".repeat(80) + "     ";
+  const result = backfillEventTagFromNotes(input);
+  assert.equal(result.eventTag, "A".repeat(80), "trimmed remainder is exactly 80, promotes");
+  assert.equal(result.notes, "", "notes wiped");
+});
+
+test("S2 parity: prefix-only 'Event: ' (empty remainder after trim) -> never promotes, notes preserved", () => {
+  const input = "Event: ";
+  const result = backfillEventTagFromNotes(input);
+  assert.equal(result.eventTag, "", "empty remainder must not promote");
+  assert.equal(result.notes, input, "notes must be preserved, not wiped");
+});
+
+test("S2 parity: whitespace-only remainder 'Event:    ' -> never promotes, notes preserved", () => {
+  const input = "Event:    ";
+  const result = backfillEventTagFromNotes(input);
+  assert.equal(result.eventTag, "", "whitespace-only remainder must not promote");
+  assert.equal(result.notes, input, "notes preserved");
+});
+
+test("S2 parity: carriage return in notes disqualifies (\\r check)", () => {
+  const input = "Event: State Fair\r2026";
+  const result = backfillEventTagFromNotes(input);
+  assert.equal(result.eventTag, "", "embedded \\r disqualifies");
+  assert.equal(result.notes, input, "notes preserved");
+});
+
 test("migrateContactRecord: jobTitle defaults to '', eventTag/notes follow the backfill rule", () => {
   const v1 = { notes: "Event: Quick Fair" };
   const migrated = migrateContactRecord(v1);

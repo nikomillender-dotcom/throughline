@@ -60,11 +60,21 @@ export function registerBootstrapRoute(router, db) {
         settingsRepo.patch(db, workspaceId, { userName: seeded });
       }
 
-      const wireResult = toWireMergeResult(result);
-      // v2 section 7.1: persist the full MergeResult so
-      // GET /api/migration/last-result can return it once.
-      migrationResultsRepo.record(db, workspaceId, wireResult);
-      auditRepo.record(db, { workspaceId, userId, action: "migration.applied", meta: wireResult });
+      // v2 section 7.1: persist a counts-only summary so
+      // GET /api/migration/last-result can return it once. NEVER store the
+      // full MergeResult (which carries partner labels and field values in
+      // cleartext, defeating the encryption boundary; see Frederick B1).
+      // The client migration-result panel only renders counts, so this
+      // satisfies every consumer with zero UX loss.
+      const migrationCounts = {
+        added: result.added.length,
+        updated: result.updated.length,
+        conflicts: result.conflicts.length,
+        needsFix: result.needsFix.length,
+        snapshotFileName: result.snapshotFileName,
+      };
+      migrationResultsRepo.record(db, workspaceId, migrationCounts);
+      auditRepo.record(db, { workspaceId, userId, action: "migration.applied", meta: migrationCounts });
       changeBus.emit(workspaceId, { type: "all" });
     }
 

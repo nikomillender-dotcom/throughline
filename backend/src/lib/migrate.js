@@ -31,9 +31,9 @@ export function truncate8(s) {
 export function backfillEventTagFromNotes(notes) {
   const safeNotes = typeof notes === "string" ? notes : "";
   if (!safeNotes.startsWith(EVENT_PREFIX)) return { eventTag: "", notes: safeNotes };
-  if (safeNotes.includes("\n")) return { eventTag: "", notes: safeNotes }; // multi-line: not the quick-capture shape
+  if (safeNotes.includes("\n") || safeNotes.includes("\r")) return { eventTag: "", notes: safeNotes }; // multi-line: not the quick-capture shape
   const remainder = safeNotes.slice(EVENT_PREFIX.length).trim();
-  if (remainder.length > 80) return { eventTag: "", notes: safeNotes }; // over-length remainder: not the safe shape
+  if (remainder.length === 0 || remainder.length > 80) return { eventTag: "", notes: safeNotes }; // empty or over-length: not the safe shape
   return { eventTag: remainder.slice(0, 80), notes: "" };
 }
 
