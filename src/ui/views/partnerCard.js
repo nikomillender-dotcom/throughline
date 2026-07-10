@@ -1,0 +1,255 @@
+// The character card (frontend-spec-v2.md section 5) [NEW flagship screen].
+// Route #/partners/:id. A row tap in Partners now opens THIS, not the edit
+// form (section 3.1); the edit form moved to #/partners/:id/edit.
+import { COPY } from "../copy.js";
+import { PRONG_META, STAGE_LABELS, ACTIVITY_STATUS_LABELS, DROP_REASONS } from "../constants.js";
+import { PRONG_ICON, icons } from "../components/icons.js";
+import { escapeHtml } from "../dom.js";
+import { wirePressMenu } from "../components/pressMenu.js";
+import { confirmDialog } from "../components/confirmDialog.js";
+import { formatDisplayDate, todayStr } from "../../store/dateUtil.js";
+import { computeSupportRank, RANK_ORDER, POINTS_PER_RANK } from "../../store/supportRank.js";
+
+function rankBarHTML(rank, pointsInRank, pointsToNext) {
+  const idx = RANK_ORDER.indexOf(rank);
+  const nextRank = RANK_ORDER[idx + 1];
+  const fillPct = Math.round((pointsInRank / POINTS_PER_RANK) * 100);
+  const ariaLabel = nextRank
+    ? `Support rank ${rank}, ${fillPct}% of the way to ${nextRank}.`
+    : `Support rank ${rank}, the highest rank.`;
+
+  // Labels render UNDER each notch (never overlaid on the colored fill), so
+  // there is never a text-vs-fill contrast problem to solve (SC 1.4.3): the
+  // notch is a pure color/shape indicator, the label is always page-colored
+  // text sitting below it.
+  const notches = RANK_ORDER.map((r, i) => {
+    let fill = "none";
+    if (i < idx) fill = "full";
+    else if (i === idx) fill = "partial";
+    return `
+      <div class="rank-notch-col">
+        <div class="rank-notch rank-notch--${fill}" ${i === idx ? `style="--rank-fill:${fillPct}%"` : ""}></div>
+        <span class="rank-notch__label">${r}</span>
+      </div>`;
+  }).join("");
+
+  return `
+    <div class="rank-bar-wrap">
+      <p class="rank-letter">${rank}</p>
+      <div class="rank-bar" role="img" aria-label="${escapeHtml(ariaLabel)}">${notches}</div>
+    </div>`;
+}
+
+function infoRowsHTML(contact) {
+  const rows = [];
+  if (contact.contactName) rows.push({ label: "Contact", value: escapeHtml(contact.contactName) });
+  if (contact.jobTitle) rows.push({ label: "Job title", value: escapeHtml(contact.jobTitle) });
+  rows.push({
+    label: "Prong",
+    value: `<span class="chip chip--prong-${contact.prong}">${PRONG_ICON[contact.prong]()}${escapeHtml(PRONG_META[contact.prong].label)}</span>`,
+  });
+  rows.push({ label: "Stage", value: `<span class="chip chip--muted">${escapeHtml(STAGE_LABELS[contact.stage])}</span>` });
+  if (contact.eventTag) rows.push({ label: "Event met at", value: escapeHtml(contact.eventTag) });
+  if (contact.email) rows.push({ label: "Email", value: `<a href="mailto:${encodeURIComponent(contact.email)}">${escapeHtml(contact.email)}</a>` });
+  if (contact.phone) rows.push({ label: "Phone", value: `<a href="tel:${escapeHtml(contact.phone)}">${escapeHtml(contact.phone)}</a>` });
+
+  return `
+    <dl class="card-info">
+      ${rows.map((r) => `<div class="card-info__row"><dt>${escapeHtml(r.label)}</dt><dd>${r.value}</dd></div>`).join("")}
+    </dl>`;
+}
+
+function historyRowHTML(activity) {
+  const statusClass = activity.status === "completed" ? "chip--status-completed" : "chip--status-planning";
+  const statusLabel = ACTIVITY_STATUS_LABELS[activity.status] || activity.status;
+  const prongLabel = PRONG_META[activity.prong]?.label || activity.prong;
+  return `
+    <li class="history-row" data-activity-id="${activity.id}">
+      <div class="history-row__main">
+        <p class="history-row__title">${escapeHtml(activity.title)}</p>
+        <div class="history-row__meta">
+          <span class="meta">${escapeHtml(formatDisplayDate(activity.date))}</span>
+          <span class="prong-icon-only" title="${escapeHtml(prongLabel)}">
+            <span class="visually-hidden">${escapeHtml(prongLabel)}</span>
+            ${PRONG_ICON[activity.prong] ? PRONG_ICON[activity.prong]() : ""}
+          </span>
+          <span class="chip ${statusClass}">${escapeHtml(statusLabel)}</span>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" data-note-btn aria-label="Open note for ${escapeHtml(activity.title)}">${icons.info()}</button>
+    </li>`;
+}
+
+export async function mount(main, ctx, params, opts = {}) {
+  const id = params[0];
+  const contact = await ctx.store.getContact(id);
+
+  if (!contact) {
+    main.innerHTML = `<h1>Partner not found</h1><p><a href="#/partners">Back to Partners</a></p>`;
+    return;
+  }
+
+  const today = todayStr();
+  // Support-rank accrual counts ALL attached activities, INCLUDING archived
+  // ones (Frederick WATCH 13: archive is a Log-visibility concept, not a
+  // relationship-history eraser).
+  const [visibleHistory, archivedHistory] = await Promise.all([
+    ctx.store.listActivities({ contactId: id }),
+    ctx.store.listActivities({ contactId: id, archived: true }),
+  ]);
+  const allAttached = [...visibleHistory, ...archivedHistory];
+
+  const settings = await ctx.store.getSettings();
+  const { rank, pointsInRank, pointsToNext, slipped } = computeSupportRank(contact, allAttached, settings, today);
+  const name = contact.contactName || contact.org;
+
+  let rankLines = "";
+  if (slipped) {
+    rankLines = `<p class="rank-line">${escapeHtml(COPY.rankSlipLine(name, rank))}</p>`;
+  } else {
+    rankLines = `<p class="rank-line">${escapeHtml(COPY.rankLine(name, rank))}</p>`;
+    const idx = RANK_ORDER.indexOf(rank);
+    const nextRank = RANK_ORDER[idx + 1];
+    // "Climbing is close" when less than one interaction's worth of points
+    // remains to the next rank (a concrete, defensible threshold, never a quota).
+    if (nextRank && pointsToNext <= 25) {
+      rankLines += `<p class="rank-line rank-line--close">${escapeHtml(COPY.rankCloseLine(nextRank))}</p>`;
+    }
+  }
+
+  main.innerHTML = `
+    <div class="card-header">
+      <h1>${escapeHtml(contact.org)}</h1>
+      <div class="row-press">
+        <button type="button" class="press-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="card-press-menu" aria-label="Actions for ${escapeHtml(contact.org)}">
+          ${icons.plus()}
+        </button>
+        <div class="press-menu" id="card-press-menu" role="menu" aria-orientation="vertical" hidden>
+          <button type="button" role="menuitem" data-press-action="edit">Edit</button>
+          <button type="button" role="menuitem" data-press-action="history">History</button>
+        </div>
+      </div>
+    </div>
+
+    ${infoRowsHTML(contact)}
+
+    <section class="rank-section" aria-label="Support rank">
+      ${rankBarHTML(rank, pointsInRank, pointsToNext)}
+      ${rankLines}
+    </section>
+
+    <div class="btn-row" style="margin: var(--sp-4) 0">
+      <button type="button" class="btn btn--primary" id="log-interaction-btn">${escapeHtml(COPY.logInteraction)}</button>
+    </div>
+
+    <section aria-labelledby="history-heading" id="history-section">
+      <h2 id="history-heading" tabindex="-1">Interaction history</h2>
+      ${visibleHistory.length === 0
+        ? `<p class="meta">No interactions logged yet.</p>`
+        : `<ul class="history-list" id="history-list">${visibleHistory.map(historyRowHTML).join("")}</ul>`}
+    </section>
+
+    <div class="btn-row" style="margin-top: var(--sp-6)">
+      <button type="button" class="btn btn--ghost" id="archive-card-btn">Archive</button>
+      <button type="button" class="btn btn--ghost" id="delete-card-btn">Delete</button>
+    </div>
+  `;
+
+  main.querySelector("#log-interaction-btn").addEventListener("click", () => {
+    ctx.navigate(`#/interaction/new?contactId=${contact.id}`);
+  });
+
+  // ---- Header press-menu (Edit / History, View dropped since we're on it) ----
+  const pressBtn = main.querySelector(".card-header .press-btn");
+  const pressMenu = main.querySelector("#card-press-menu");
+  wirePressMenu({
+    button: pressBtn,
+    menu: pressMenu,
+  });
+  pressMenu.querySelectorAll("[data-press-action]").forEach((item) => {
+    item.addEventListener("click", () => {
+      const action = item.dataset.pressAction;
+      if (action === "edit") ctx.navigate(`#/partners/${contact.id}/edit`);
+      else if (action === "history") {
+        main.querySelector("#history-heading")?.focus();
+        main.querySelector("#history-section")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    });
+  });
+
+  // ---- Note buttons on each history row ----
+  main.querySelectorAll("[data-note-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const row = btn.closest("[data-activity-id]");
+      ctx.navigate(`#/activity/${row.dataset.activityId}/note?return=${encodeURIComponent(`partners/${contact.id}`)}`);
+    });
+  });
+
+  // ---- focus=history deep link (section 5) ----
+  if (opts.query?.focus === "history") {
+    const heading = main.querySelector("#history-heading");
+    if (heading) {
+      main.querySelector("#history-section")?.scrollIntoView({ behavior: "auto", block: "start" });
+      heading.focus();
+    }
+  }
+
+  // ---- Archive ----
+  main.querySelector("#archive-card-btn").addEventListener("click", () => showArchivePanel());
+
+  function showArchivePanel() {
+    if (main.querySelector("#card-archive-panel")) return;
+    const panel = document.createElement("div");
+    panel.id = "card-archive-panel";
+    panel.className = "card";
+    panel.innerHTML = `
+      <fieldset class="field">
+        <legend>Why are you dropping this partner?</legend>
+        ${DROP_REASONS.map((r) => `
+          <label style="display:block; font-weight:400; margin-bottom:4px;">
+            <input type="radio" name="card-archive-reason" value="${escapeHtml(r)}"> ${escapeHtml(r)}
+          </label>`).join("")}
+        <label style="display:block; font-weight:400;">
+          <input type="radio" name="card-archive-reason" value="Other"> Other
+        </label>
+      </fieldset>
+      <div class="btn-row">
+        <button type="button" class="btn btn--ghost" id="confirm-card-archive">Confirm drop</button>
+        <button type="button" class="btn btn--link" id="cancel-card-archive">Cancel</button>
+      </div>
+    `;
+    main.appendChild(panel);
+    panel.querySelector("#cancel-card-archive").addEventListener("click", () => panel.remove());
+    panel.querySelector("#confirm-card-archive").addEventListener("click", async () => {
+      const checked = panel.querySelector('input[name="card-archive-reason"]:checked');
+      if (!checked) return;
+      await ctx.withLocalMutation(() => ctx.store.archiveContact(contact.id, checked.value));
+      ctx.announce(COPY.droppedToast);
+      ctx.navigate("#/partners");
+    });
+    panel.querySelector('input[type="radio"]').focus();
+  }
+
+  // ---- Delete (section 9.2: yes/no, then the activities follow-up) ----
+  main.querySelector("#delete-card-btn").addEventListener("click", async () => {
+    const confirmed = await confirmDialog({ title: COPY.deletePartnerConfirm });
+    if (!confirmed) return;
+
+    // Frederick WATCH 13: count archived attachments too, or a partner whose
+    // only attachments are archived silently skips the follow-up prompt.
+    const hasAnyActivities = visibleHistory.length > 0 || archivedHistory.length > 0;
+
+    let deleteOrphaned = false;
+    if (hasAnyActivities) {
+      deleteOrphaned = await confirmDialog({
+        title: COPY.deleteActivitiesFollowUp,
+        confirmLabel: "Delete them",
+        cancelLabel: "Keep them",
+      });
+    }
+
+    await ctx.withLocalMutation(() => ctx.store.deleteContact(contact.id, { deleteOrphanedActivities: deleteOrphaned }));
+    ctx.announce(COPY.partnerDeletedToast);
+    ctx.navigate("#/partners");
+  });
+}

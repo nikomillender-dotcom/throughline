@@ -53,6 +53,10 @@
   </div>
 
   <div id="nav-wrap"></div>
+  <!-- v2: the Add pop-menu lives here, a sibling of the tab bar, mounted
+       once at boot (src/ui/components/addMenu.js) so it survives route
+       changes cleanly (frontend-spec-v2.md section 1.3). -->
+  <div id="add-menu-root"></div>
 </div>
 
 <script type="module" src="./src/app.js"></script>
