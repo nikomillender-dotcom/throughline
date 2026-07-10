@@ -25,17 +25,22 @@ import * as activitiesRepo from "../db/activitiesRepo.js";
 import * as settingsRepo from "../db/settingsRepo.js";
 import * as snapshotsRepo from "../db/snapshotsRepo.js";
 import { validateContact, validateActivity } from "../lib/validators.js";
+import { migrate1to2 } from "../lib/migrate.js";
 import { nowISO } from "../lib/dateUtil.js";
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
 
 export class ImportShapeError extends Error {}
 
+// v2: jobTitle, eventTag added to the contact diff; eventTag, contactIds,
+// archivedAt added to the activity diff (backend-spec-v2.md section 3, 5).
 const CONTACT_DIFF_FIELDS = [
-  "org", "contactName", "email", "phone", "prong", "stage",
+  "org", "contactName", "jobTitle", "email", "phone", "prong", "stage", "eventTag",
   "nextFollowUpDate", "promise", "promiseDueDate", "notes", "assignee", "lastContactDate",
 ];
-const ACTIVITY_DIFF_FIELDS = ["title", "date", "prong", "status", "preEts", "notes", "assignee"];
+const ACTIVITY_DIFF_FIELDS = [
+  "title", "date", "prong", "eventTag", "status", "preEts", "notes", "assignee", "contactIds", "archivedAt",
+];
 
 function diffFields(mine, theirs, fieldList) {
   const out = [];
@@ -70,13 +75,14 @@ export function assertImportShape(file) {
   return migrateUp(file);
 }
 
-/** Schema upgrade seam. Only version 1 exists today; this is the identity function until a v2 schema exists. */
+/** Schema upgrade seam (backend-spec-v2.md section 6): accepts any
+ * schemaVersion at or below current and migrates up. v1 files run the full
+ * content migration (src/lib/migrate.js); a v2 file is already current. */
 function migrateUp(file) {
   if (file.schemaVersion === CURRENT_SCHEMA_VERSION) return file;
-  // No prior versions exist yet; nothing to upgrade from. Kept as an explicit
-  // seam per backend-spec.md section 6 ("accept any schemaVersion at or below
-  // current and migrate up") so a future v2 has a single, obvious place to
-  // add a real transform instead of improvising one under deadline.
+  if (file.schemaVersion === 1) return migrate1to2(file);
+  // Unreachable in practice: assertImportShape's version gate above already
+  // rejects anything above CURRENT_SCHEMA_VERSION before this runs.
   return { ...file, schemaVersion: CURRENT_SCHEMA_VERSION };
 }
 
@@ -149,7 +155,9 @@ export function runMerge(db, { workspaceId, file, snapshotKind = "pre-import" })
     sequences: [],
     weeklyThree: [],
   };
-  const snapshotFileName = snapshotsRepo.writeSnapshot(db, { workspaceId, kind: snapshotKind, fileObj: snapshotObj });
+  const { id: snapshotId, fileName: snapshotFileName } = snapshotsRepo.writeSnapshot(db, {
+    workspaceId, kind: snapshotKind, fileObj: snapshotObj,
+  });
 
   const lastSyncAt = settings.lastSyncAt;
 
@@ -175,6 +183,14 @@ export function runMerge(db, { workspaceId, file, snapshotKind = "pre-import" })
   for (const rec of contactsResult.toApply) contactsRepo.upsert(db, workspaceId, rec);
   for (const rec of activitiesResult.toApply) activitiesRepo.upsert(db, workspaceId, rec);
 
+  // v2 INV-8 (backend-spec-v2.md section 6): after the merge, silently scrub
+  // any contactIds entry that no longer resolves to a contact in this
+  // workspace (a dangling id from a partial export). Never routed to
+  // needsFix; this runs over the WHOLE workspace, not just freshly merged
+  // records, since a dangling id can also point at a contact this same
+  // import just removed via a conflict/needsFix path.
+  activitiesRepo.scrubDanglingContactIds(db, workspaceId);
+
   // Fix 2: the ONLY settings write on import/migration is lastSyncAt.
   settingsRepo.setLastSyncAt(db, workspaceId, nowISO());
 
@@ -184,5 +200,17 @@ export function runMerge(db, { workspaceId, file, snapshotKind = "pre-import" })
     conflicts: [...contactsResult.conflicts, ...activitiesResult.conflicts],
     needsFix: [...contactsResult.needsFix, ...activitiesResult.needsFix],
     snapshotFileName,
+    // Internal only, NOT part of the frozen MergeResult wire contract (which
+    // has exactly the five fields above). Callers that need to track "the
+    // last import's snapshot" for POST /api/import/undo read this and then
+    // MUST strip it before sending a response; see toWireMergeResult below.
+    _snapshotId: snapshotId,
   };
+}
+
+/** Strips internal-only fields before a MergeResult goes out over the wire,
+ * so the frozen contract shape stays exact (backend-spec-v2.md section 5). */
+export function toWireMergeResult(result) {
+  const { _snapshotId, ...wire } = result;
+  return wire;
 }

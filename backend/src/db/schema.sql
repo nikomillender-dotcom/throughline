@@ -1,10 +1,18 @@
--- Throughline backend schema (schemaVersion 1). Enum columns are CHECK-
--- constrained at the database level (backend-spec.md section 3) in addition
--- to the application-level validation in src/lib/validators.js (belt and
--- suspenders, per INV-7). Every workspace-scoped table's primary key is
--- COMPOSITE (workspace_id, id) so a client-supplied id can only ever
+-- Throughline backend schema (schemaVersion 2). Enum columns are CHECK-
+-- constrained at the database level (backend-spec-v2.md section 3) in
+-- addition to the application-level validation in src/lib/validators.js
+-- (belt and suspenders, per INV-7). Every workspace-scoped table's primary
+-- key is COMPOSITE (workspace_id, id) so a client-supplied id can only ever
 -- address a row inside its own workspace (Fix A1); this is the load-bearing
 -- authorization guard, enforced structurally, not just in application code.
+--
+-- v2 note: this file is the FRESH-INSTALL shape. An already-existing v1
+-- database file (old columns, no join table) is brought up to this shape by
+-- src/db/schemaMigrationV2.js, which runs ALTER TABLE ADD COLUMN /
+-- backfill statements at connection open, guarded by column-existence
+-- checks so it is a no-op against a database already on this shape. See that
+-- file for the full upgrade story; this file never DROPs a legacy column,
+-- so an operator always has the raw pre-upgrade data to fall back to.
 
 PRAGMA foreign_keys = ON;
 
@@ -30,10 +38,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 
+-- v2: currentUser (Assignee) -> userName (free text, 1..8 code points).
+-- schema_version tracks per-workspace content-migration state (distinct from
+-- the raw SQL column shape, which schemaMigrationV2.js keeps current
+-- regardless): 1 means this workspace's rows still need the CONTENT-level
+-- migrate1to2 pass (the "Event: " notes backfill) applied once, lazily, at
+-- its next GET /api/bootstrap (services/workspaceMigration.js).
 CREATE TABLE IF NOT EXISTS settings (
   workspace_id TEXT PRIMARY KEY REFERENCES workspaces(id),
-  schema_version INTEGER NOT NULL DEFAULT 1,
-  current_user TEXT NOT NULL CHECK (current_user IN ('niko','lokeya')),
+  schema_version INTEGER NOT NULL DEFAULT 2,
+  user_name TEXT NOT NULL DEFAULT 'Niko',
   last_backup_at TEXT,
   last_sync_at TEXT,
   cadence_new INTEGER NOT NULL,
@@ -51,10 +65,12 @@ CREATE TABLE IF NOT EXISTS contacts (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
   org TEXT NOT NULL,
   contact_name_enc BLOB,
+  job_title TEXT NOT NULL DEFAULT '',
   email_enc BLOB,
   phone_enc BLOB,
   prong TEXT NOT NULL CHECK (prong IN ('community','school','employer')),
   stage TEXT NOT NULL CHECK (stage IN ('new','warming','established','dormant')),
+  event_tag TEXT NOT NULL DEFAULT '',
   last_contact_date TEXT,
   promise_enc BLOB,
   promise_due_date TEXT,
@@ -79,14 +95,19 @@ CREATE TABLE IF NOT EXISTS contacts (
 
 CREATE INDEX IF NOT EXISTS idx_contacts_ws_status ON contacts(workspace_id, status);
 CREATE INDEX IF NOT EXISTS idx_contacts_ws_due ON contacts(workspace_id, next_follow_up_date);
+CREATE INDEX IF NOT EXISTS idx_contacts_ws_event ON contacts(workspace_id, event_tag);
 
+-- v2: contact_id (scalar) -> the activity_contacts join table below
+-- (activity.contactIds[]). A join table, not a JSON array column, per
+-- backend-spec-v2.md section 3's stated preference: it makes "attached to
+-- this contact" and the delete-cascade clean SQL instead of JSON scanning.
 CREATE TABLE IF NOT EXISTS activities (
   id TEXT NOT NULL,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id),
-  contact_id TEXT,
   date TEXT NOT NULL,
   title TEXT NOT NULL,
   prong TEXT NOT NULL CHECK (prong IN ('community','school','employer')),
+  event_tag TEXT NOT NULL DEFAULT '',
   deliverable_code TEXT,
   pre_ets INTEGER NOT NULL CHECK (pre_ets IN (0,1)),
   status TEXT NOT NULL CHECK (status IN ('completed','groundwork')),
@@ -97,13 +118,30 @@ CREATE TABLE IF NOT EXISTS activities (
   assignee TEXT NOT NULL CHECK (assignee IN ('niko','lokeya')),
   source TEXT NOT NULL CHECK (source IN ('triage','quick-capture','manual','sequence')),
   notes_enc BLOB,
+  archived_at TEXT,
   created_at TEXT NOT NULL,
   last_modified TEXT NOT NULL,
   PRIMARY KEY (workspace_id, id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_activities_ws_quarter ON activities(workspace_id, quarter_key);
-CREATE INDEX IF NOT EXISTS idx_activities_ws_contact ON activities(workspace_id, contact_id);
+CREATE INDEX IF NOT EXISTS idx_activities_ws_archived ON activities(workspace_id, archived_at);
+
+-- No FK constraint to contacts(id) here deliberately (matches v1's stance on
+-- contact_id, which never had one either): referential integrity for
+-- contactIds (INV-8) is enforced in application code at write time
+-- (reject a direct write referencing a non-existent contact) and by a
+-- silent scrub pass on import (dangling ids from a partial export are not a
+-- user-facing fix, per backend-spec-v2.md section 6).
+CREATE TABLE IF NOT EXISTS activity_contacts (
+  workspace_id TEXT NOT NULL,
+  activity_id TEXT NOT NULL,
+  contact_id TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, activity_id, contact_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_contacts_contact ON activity_contacts(workspace_id, contact_id);
+CREATE INDEX IF NOT EXISTS idx_activity_contacts_activity ON activity_contacts(workspace_id, activity_id);
 
 CREATE TABLE IF NOT EXISTS feed_tokens (
   user_id TEXT PRIMARY KEY REFERENCES users(id),
@@ -163,3 +201,26 @@ CREATE TABLE IF NOT EXISTS snapshots (
 );
 
 CREATE INDEX IF NOT EXISTS idx_snapshots_ws ON snapshots(workspace_id, created_at);
+
+-- v2 NEW (backend-spec-v2.md section 7.1): the last first-login migration's
+-- full MergeResult for a workspace, so GET /api/migration/last-result can
+-- return it once and "migrated: false" after acknowledge. Separate from
+-- audit_log on purpose: audit_log is an append-only accountability trail
+-- (never mutated), this is application read-state (mutated on acknowledge).
+CREATE TABLE IF NOT EXISTS migration_results (
+  workspace_id TEXT PRIMARY KEY,
+  result_json TEXT NOT NULL,
+  ran_at TEXT NOT NULL,
+  acknowledged_at TEXT
+);
+
+-- v2 NEW (backend-spec-v2.md section 7.2): tracks the most recent import (or
+-- first-login migration)'s snapshot so POST /api/import/undo can restore it
+-- exactly once. One row per workspace; undone_at gates the 409 "nothing to
+-- undo" response on a second call.
+CREATE TABLE IF NOT EXISTS last_import_snapshot (
+  workspace_id TEXT PRIMARY KEY,
+  snapshot_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  undone_at TEXT
+);

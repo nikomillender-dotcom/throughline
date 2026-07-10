@@ -7,13 +7,16 @@ import { newId } from "../lib/uuid.js";
 import { nowISO } from "../lib/dateUtil.js";
 import { encryptJSON, decryptJSON } from "../lib/crypto.js";
 
+/** Returns { id, fileName }. `id` is internal (used by v2's POST /api/import/undo
+ * to find this exact snapshot again); `fileName` is the one surfaced on the
+ * wire in MergeResult.snapshotFileName. */
 export function writeSnapshot(db, { workspaceId, kind, fileObj }) {
   const id = newId();
   const fileName = `throughline-${kind}-${nowISO().slice(0, 10)}-${id.slice(0, 8)}.json`;
   db.prepare(
     "INSERT INTO snapshots (id, workspace_id, kind, file_name, encrypted_blob, created_at) VALUES (?, ?, ?, ?, ?, ?)"
   ).run(id, workspaceId, kind, fileName, encryptJSON(fileObj), nowISO());
-  return fileName;
+  return { id, fileName };
 }
 
 export function listForWorkspace(db, workspaceId) {

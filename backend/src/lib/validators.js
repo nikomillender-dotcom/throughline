@@ -9,6 +9,12 @@
 // frontend copy exactly. test/parity.test.js diffs the two files at test time
 // to catch drift; if it fails, the contract has moved and both copies need
 // the same fix (never patched one-sided).
+//
+// v2 addendum (backend-spec-v2.md, INV-8): jobTitle/eventTag length checks,
+// the userName code-point cap, and the contactIds shape check. The v2 enum
+// arrays themselves are unchanged (Assignee stays a closed set, dormant but
+// still validated), so the parity test's comparisons still hold byte for
+// byte.
 
 export class ValidationError extends Error {
   constructor(problems) {
@@ -48,6 +54,29 @@ export function isValidUuid(s) {
   return typeof s === "string" && UUID_RE.test(s);
 }
 
+/** 0..80 chars, per the v2 jobTitle/eventTag contract (backend-spec-v2.md section 3, 8). */
+export function isValidTag80(s) {
+  return typeof s === "string" && s.length <= 80;
+}
+
+/**
+ * INV-8 (v2): settings.userName is 1..8 characters counted by Unicode CODE
+ * POINTS, not UTF-16 units, so emoji count correctly (a plain emoji is 1
+ * code point; do not use .length, which counts UTF-16 surrogate pairs as 2).
+ */
+export function isValidUserName(s) {
+  if (typeof s !== "string") return false;
+  const codePoints = [...s].length;
+  return codePoints >= 1 && codePoints <= 8;
+}
+
+/** Pure shape check only (v2 INV-8): a well-formed array of UUID v4 strings.
+ * Whether each id actually resolves to an existing contact in the workspace
+ * requires DB access and is checked by the route handler, not here. */
+export function isValidContactIdsShape(ids) {
+  return Array.isArray(ids) && ids.every((id) => isValidUuid(id));
+}
+
 /**
  * Validate a Contact-shaped object against the closed enums and INV-1/2/7.
  * Returns an array of human-readable problems; empty array means valid.
@@ -62,6 +91,13 @@ export function validateContact(c) {
   }
   if (typeof c.contactName === "string" && c.contactName.length > 80) {
     problems.push("contactName must be 80 characters or fewer");
+  }
+  // v2: jobTitle, eventTag are both 0..80, may be "".
+  if (c.jobTitle != null && !isValidTag80(c.jobTitle)) {
+    problems.push("jobTitle must be 80 characters or fewer");
+  }
+  if (c.eventTag != null && !isValidTag80(c.eventTag)) {
+    problems.push("eventTag must be 80 characters or fewer");
   }
   if (!PRONGS.includes(c.prong)) problems.push(`prong must be one of ${PRONGS.join(", ")}`);
   if (!STAGES.includes(c.stage)) problems.push(`stage must be one of ${STAGES.join(", ")}`);
@@ -98,6 +134,20 @@ export function validateActivity(a) {
     problems.push("title must be 1 to 120 characters");
   }
   if (!isValidDateStr(a.date)) problems.push("date must be YYYY-MM-DD");
+  // v2: eventTag is 0..80, may be "".
+  if (a.eventTag != null && !isValidTag80(a.eventTag)) {
+    problems.push("eventTag must be 80 characters or fewer");
+  }
+  // v2 INV-8: contactIds, when present, must be an array of well-formed
+  // UUIDs. Whether each one resolves to a real contact in this workspace is
+  // checked by the route (requires DB access), not here.
+  if (a.contactIds != null && !isValidContactIdsShape(a.contactIds)) {
+    problems.push("contactIds must be an array of well-formed UUID v4 strings");
+  }
+  // v2: archivedAt is null or a valid ISO datetime string.
+  if (a.archivedAt != null && Number.isNaN(Date.parse(a.archivedAt))) {
+    problems.push("archivedAt must be null or a valid ISO datetime");
+  }
   if (!PRONGS.includes(a.prong)) problems.push(`prong must be one of ${PRONGS.join(", ")}`);
   const status = a.status || "completed";
   if (!ACTIVITY_STATUSES.includes(status)) problems.push(`status must be one of ${ACTIVITY_STATUSES.join(", ")}`);
@@ -126,8 +176,8 @@ export function defaultCadenceDefaults() {
 
 export function defaultSettings() {
   return {
-    schemaVersion: 1,
-    currentUser: "niko",
+    schemaVersion: 2,
+    userName: "Niko", // v2: free text, 1..8 code points, replaces currentUser (Assignee).
     lastBackupAt: null,
     lastSyncAt: null,
     cadenceDefaults: defaultCadenceDefaults(),
