@@ -334,8 +334,12 @@ test("GET /api/migration/last-result: returns counts-only (B1), seeds userName, 
   const afterResult = await (await client.get("/api/migration/last-result")).json();
   assert.equal(afterResult.migrated, true);
   assert.ok(afterResult.ranAt);
-  // B1 fix: result is now counts (numbers), not full arrays
-  assert.equal(afterResult.result.added, 1, "result.added is a count, not an array");
+  // B1 fix: result is now counts (numbers), not full arrays. v2.1: the
+  // staged v1 file's contact carries a (pre-v2.1) `promise`, so the
+  // 1->2->3 migrateUp chain's migrate2to3 step mints a synthetic carry-over
+  // activity for it (section 4 step 2); the merge adds BOTH the contact and
+  // that synthetic activity, so added is 2, not 1.
+  assert.equal(afterResult.result.added, 2, "result.added is a count, not an array (the contact plus the synthetic carry-over activity)");
   assert.equal(typeof afterResult.result.added, "number", "added is a number, not an array");
 
   // v2 section 6.5: the trial owner's first migration seeds userName.
@@ -439,7 +443,11 @@ test("workspace content migration (a stored v1 record, not from a JSON import): 
   const migrated = contactsRepo.get(db, workspaceId, legacyContactId);
   assert.equal(migrated.eventTag, "Legacy Direct Fair");
   assert.equal(migrated.notes, "");
-  assert.equal(settingsRepo.get(db, workspaceId).schemaVersion, 2);
+  // v2.1: a single bootstrap call chains BOTH lazy content-migration layers
+  // for a genuinely ancient v1 workspace (ensureWorkspaceContentMigrated
+  // 1->2, then ensureWorkspaceContentMigratedV3 2->3 immediately after), so
+  // this workspace lands on 3, not 2, in one call.
+  assert.equal(settingsRepo.get(db, workspaceId).schemaVersion, 3);
   const snapshotsAfter = snapshotsRepo.listForWorkspace(db, workspaceId).length;
   assert.ok(snapshotsAfter > snapshotsBefore, "a pre-migration snapshot must be written before the content is touched");
 

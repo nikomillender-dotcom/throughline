@@ -218,11 +218,14 @@ test("v2: assertImportShape migrates a schemaVersion 1 file to 2 before merge (c
   };
 
   const migrated = assertImportShape(v1File);
-  assert.equal(migrated.schemaVersion, 2);
+  // v2.1: migrateUp now chains ALL THE WAY to the current version (3), not
+  // just the 1->2 step, so a v1 file lands fully migrated in one call.
+  assert.equal(migrated.schemaVersion, 3);
   assert.equal(migrated.contacts[0].eventTag, "State Fair 2026");
   assert.equal(migrated.contacts[0].notes, "", "the exact quick-capture shape must be wiped after promotion");
   assert.deepEqual(migrated.activities[0].contactIds, [contactId]);
   assert.equal(migrated.activities[0].contactId, undefined, "the legacy scalar field must be dropped");
+  assert.equal(migrated.activities[0].promiseStatus, "none", "the 2->3 step also ran, defaulting the new promise fields");
 
   const result = runMerge(db, { workspaceId, file: migrated });
   const storedContact = contactsRepo.get(db, workspaceId, contactId);
