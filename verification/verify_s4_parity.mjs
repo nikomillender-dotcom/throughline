@@ -453,6 +453,38 @@ assert(chainAct.promise === "Follow up on the proposal", "Client chain: promise 
 assert(chainActBe.promise === "Follow up on the proposal", "Backend chain: promise landed on the existing activity");
 assert(chainAct.promiseStatus === "open" && chainActBe.promiseStatus === "open", "PARITY: both carried activities have status open");
 
+// ---- SF2 regression: synthetic id must be deterministic within each adapter ----
+// The server previously used a random UUID; re-importing a pre-v2.1 backup
+// minted a DUPLICATE synthetic. Fixed: the server now uses a deterministic
+// UUID v5 derived from the contact id (passes INV-4). The client uses
+// `carryover-<contactId>` (non-UUID, acceptable in localStorage). The ids
+// DIFFER in format between adapters but are both deterministic within their
+// own store. Cross-store idempotency relies on the content-based "already
+// carried" guard, not the id.
+assert(clientSynthB.id === `carryover-bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb`,
+  "Client: synthetic id is deterministic (carryover-<contactId>)");
+assert(backendSynthB.id !== undefined && backendSynthB.id.length === 36,
+  "Backend: synthetic id is a valid UUID-shaped string (SF2 fix)");
+
+// SF2 double-import regression: importing the SAME v2 fixture twice on the
+// server must NOT duplicate the synthetic. The deterministic id ensures the
+// second migrate2to3 pass produces the SAME id, so the merge path treats it
+// as an update (same id, same content) rather than a new addition.
+const backendFirst = backendMigrate.migrate2to3(structuredClone(V2_FIXTURE));
+const backendSecond = backendMigrate.migrate2to3(structuredClone(V2_FIXTURE));
+const synthsFirst = backendFirst.activities.filter(a =>
+  a.title === "Open promise (carried over)" &&
+  a.contactIds.includes("bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+);
+const synthsSecond = backendSecond.activities.filter(a =>
+  a.title === "Open promise (carried over)" &&
+  a.contactIds.includes("bbbb2222-bbbb-4bbb-8bbb-bbbbbbbbbbbb")
+);
+assert(synthsFirst.length === 1, "SF2 regression: first migration produces exactly one synthetic for Contact B");
+assert(synthsSecond.length === 1, "SF2 regression: second migration ALSO produces exactly one (idempotent)");
+assert(synthsFirst[0].id === synthsSecond[0].id,
+  "SF2 regression: both migrations produce the SAME deterministic id (no duplicate on re-import)");
+
 // ---- Summary ----
 console.log(`\n=== S4 PARITY RESULTS: ${results.pass} PASS, ${results.fail} FAIL ===`);
 if (results.fail > 0) process.exit(1);

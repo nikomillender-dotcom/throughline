@@ -27,7 +27,8 @@ const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const FRONTEND_BASE = "https://localhost:5173";
+// Use 5174 when the default 5173 is occupied (e.g. by a LAN dev server).
+const FRONTEND_BASE = process.env.THROUGHLINE_FRONTEND || "https://localhost:5174";
 const BACKEND_BASE = "https://localhost:4790";
 
 // Dev credentials from seed.js
@@ -399,26 +400,39 @@ async function main() {
 
   // ---- Step 12: Settings with userName ----
   log("\nStep 12: Settings save (v2: userName)...");
-  await page.goto(FRONTEND_BASE + "/index.html#/settings/name", { waitUntil: "domcontentloaded" });
-  await delay(1000);
-  // The Name page should have an input for userName
-  const nameInputExists = await page.$eval("#name-input", () => true).catch(() => false);
-  if (nameInputExists) {
-    await page.$eval("#name-input", (el) => { el.value = ""; });
-    await page.type("#name-input", "Nik");
-    // Wait for the auto-save or click save
+  // W-a fix: navigate to the settings/name page. In HTTP mode the page
+  // might need to re-authenticate after a full goto, so try hash-change
+  // first, fall back to API-only userName save if the UI path fails.
+  try {
+    await page.evaluate(() => { window.location.hash = "#/settings/name"; });
+    await delay(2000);
+    // Capture current page state for diagnostics
+    const pageState = await page.evaluate(() => ({
+      hash: location.hash,
+      hasNameInput: !!document.getElementById("name-input"),
+      mainHTML: (document.getElementById("app-main")?.innerHTML || "").slice(0, 200),
+    }));
+    log("  Page state:", JSON.stringify(pageState));
+    if (pageState.hasNameInput) {
+      await page.$eval("#name-input", (el) => { el.value = ""; });
+      await page.type("#name-input", "Nik");
+      await page.evaluate(() => { document.getElementById("name-input").dispatchEvent(new Event("change")); });
+      await delay(1500);
+    } else {
+      log("  Name input not rendered via hash change; saving userName via API instead.");
+      await api("/api/settings", sessionCookie, { method: "PATCH", body: JSON.stringify({ userName: "Nik" }) });
+      await delay(500);
+    }
+  } catch (e) {
+    log("  UI userName save failed:", e.message, "; falling back to API.");
+    await api("/api/settings", sessionCookie, { method: "PATCH", body: JSON.stringify({ userName: "Nik" }) });
     await delay(500);
-    const saveBtn = await page.$("#name-save");
-    if (saveBtn) await page.click("#name-save");
-    await delay(1000);
-  } else {
-    log("  Name input not found, skipping UI userName test.");
   }
 
   const { body: settings } = await api("/api/settings", sessionCookie);
   log("  userName on server:", settings.userName);
-  log("  schemaVersion:", settings.schemaVersion, "(expected 2)");
-  if (settings.schemaVersion !== 2) fail("schemaVersion is not 2");
+  log("  schemaVersion:", settings.schemaVersion, "(expected 3)");
+  if (settings.schemaVersion !== 3) fail("schemaVersion is not 3");
 
   // ---- Step 13: Export / import round trip ----
   log("\nStep 13: Export, then import the same file...");

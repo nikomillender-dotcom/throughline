@@ -27,7 +27,7 @@
 //   - CURRENT_SCHEMA_VERSION: the latest overall version (3), used by
 //     services/merge.js's "reject anything newer than we support" gate and
 //     as the terminal state of the migrateUp chain.
-import { newId } from "./uuid.js";
+import { newId, carryoverIdFor } from "./uuid.js";
 import { nowISO, todayStr } from "./dateUtil.js";
 import { quarterKeyFor } from "./quarterUtil.js";
 import { enforceInv9 } from "./validators.js";
@@ -213,7 +213,19 @@ export function migrate2to3(file) {
       target.promiseDueDate = contact.promiseDueDate ?? null;
       target.promiseStatus = "open";
     } else {
-      activities.push(buildSyntheticCarryOverActivity({ contact, today, newId, nowISO, quarterKeyFor }));
+      // SF2 fix: the synthetic id MUST be deterministic so re-importing a
+      // pre-v2.1 backup collapses onto the existing carried activity instead
+      // of minting a duplicate. Uses a UUID v5 derived from the contact id
+      // (passes INV-4 validation). The client uses `carryover-<contactId>`
+      // which is non-UUID but acceptable in localStorage (no server validator).
+      // Both share the same "already carried" content-based guard for cross-
+      // store idempotency; the deterministic id adds same-store idempotency
+      // across repeated imports.
+      activities.push(buildSyntheticCarryOverActivity({
+        contact, today,
+        newId: () => carryoverIdFor(contact.id),
+        nowISO, quarterKeyFor,
+      }));
     }
   }
 
