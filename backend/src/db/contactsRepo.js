@@ -134,6 +134,29 @@ export function listAll(db, workspaceId) {
   return rows.map(rowToContact);
 }
 
+/**
+ * v2.1 NEW: the promise projection's SOLE write path (backend-spec-v2.1.md
+ * section 3). Applies exactly the five projection-owned fields
+ * (promise/promiseDueDate/nextFollowUpDate/icsSequence/calendarDirty) plus
+ * lastModified, via a direct UPDATE rather than the general-purpose
+ * upsert(), so this function can never accidentally also carry an
+ * unvalidated client-supplied field through. Called only from
+ * src/services/promiseProjection.js, always inside the same transaction as
+ * the activity write that triggered the recompute.
+ */
+export function applyPromiseProjection(db, workspaceId, id, { promise, promiseDueDate, nextFollowUpDate, icsSequence, calendarDirty, lastModified }) {
+  db.prepare(
+    `UPDATE contacts SET promise_enc = ?, promise_due_date = ?, next_follow_up_date = ?,
+      ics_sequence = ?, calendar_dirty = ?, last_modified = ?
+     WHERE workspace_id = ? AND id = ?`
+  ).run(
+    encryptField(promise), promiseDueDate ?? null, nextFollowUpDate,
+    icsSequence || 0, calendarDirty ? 1 : 0, lastModified,
+    workspaceId, id
+  );
+  return get(db, workspaceId, id);
+}
+
 /** Hard delete (v2 NEW). Caller (routes/contacts.js) is responsible for the
  * detach-vs-delete activity cascade BEFORE calling this, in the same
  * transaction. */

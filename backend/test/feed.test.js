@@ -18,12 +18,26 @@ test("feed: rotate issues a token that serves the calendar, PII-minimized", asyn
   await client.put(`/api/contacts/${id}`, {
     org: "Feed Test Org", contactName: "Jordan", email: "jordan@example.com", phone: "555-0100",
     prong: "community", stage: "new", lastContactDate: null,
-    promise: "Secret promise text that must never leak into the feed",
+    promise: "", // v2.1: server-projected, ignored on a direct write (section 3)
     promiseDueDate: null, nextFollowUpDate: "2026-07-20", nextActionText: "Call Jordan back",
     assignee: "niko", notes: "Private notes that must never leak into the feed",
     status: "active", archivedReason: "", archivedAt: null, sequenceId: null, sequenceStep: null,
     cadenceOverrideDays: null, icsSequence: 0, calendarDirty: false,
   });
+
+  // v2.1: the ONLY legitimate path to a non-empty contact.promise is the
+  // projection, fed by an open activity promise (section 3).
+  const activityId = "12121212-1212-4121-8121-1212121212ac";
+  await client.put(`/api/activities/${activityId}`, {
+    contactIds: [id], date: "2026-07-09", title: "Feed test touch", prong: "community",
+    eventTag: "", deliverableCode: null, preEts: false, status: "completed", partnerTypes: [],
+    reportParagraph: "", pasteTarget: "", quarterKey: "2026-Q3", assignee: "niko", source: "manual",
+    notes: "",
+    promise: "Secret promise text that must never leak into the feed",
+    promiseDueDate: "2026-08-01", promiseStatus: "open", archivedAt: null,
+  });
+  const projected = await (await client.get(`/api/contacts/${id}`)).json();
+  assert.equal(projected.promise, "Secret promise text that must never leak into the feed", "the projection must actually be populated for this to be a real test of the feed's PII minimization");
 
   const rotateRes = await client.post("/api/feed/rotate");
   assert.equal(rotateRes.status, 200);

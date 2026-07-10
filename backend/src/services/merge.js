@@ -24,22 +24,38 @@ import * as contactsRepo from "../db/contactsRepo.js";
 import * as activitiesRepo from "../db/activitiesRepo.js";
 import * as settingsRepo from "../db/settingsRepo.js";
 import * as snapshotsRepo from "../db/snapshotsRepo.js";
-import { validateContact, validateActivity } from "../lib/validators.js";
-import { migrate1to2 } from "../lib/migrate.js";
+import { validateContact, validateActivity, enforceInv9 } from "../lib/validators.js";
+import { migrate1to2, migrate2to3, CURRENT_SCHEMA_VERSION } from "../lib/migrate.js";
+import { recomputePromiseProjection } from "./promiseProjection.js";
 import { nowISO } from "../lib/dateUtil.js";
 
-export const CURRENT_SCHEMA_VERSION = 2;
+// Re-exported (not redeclared): src/lib/migrate.js is the single source of
+// truth for the overall "latest schema version" constant (see that file's
+// header for why this must never be a second, independently-bumped copy;
+// that exact drift class is what B1/S4 exist to prevent this round).
+export { CURRENT_SCHEMA_VERSION };
 
 export class ImportShapeError extends Error {}
 
 // v2: jobTitle, eventTag added to the contact diff; eventTag, contactIds,
 // archivedAt added to the activity diff (backend-spec-v2.md section 3, 5).
+//
+// v2.1 (B1 BLOCKER): "promise" and "promiseDueDate" are REMOVED from the
+// contact diff. contact.promise/promiseDueDate are a server-maintained
+// PROJECTION from v2.1 on (backend-spec-v2.1.md section 3, INV-9); merging
+// them as an ordinary lastModified-wins field would let them drift from the
+// merged open-activity set on the exact two-user sync path Niko and Lokeya
+// use. They are recomputed by recomputePromiseProjection AFTER the merge
+// below, never diffed/applied here. activity.promise/promiseDueDate/
+// promiseStatus ARE ordinary per-record fields (each activity's own promise
+// is real data on that record, ordinary lastModified-wins semantics apply).
 const CONTACT_DIFF_FIELDS = [
   "org", "contactName", "jobTitle", "email", "phone", "prong", "stage", "eventTag",
-  "nextFollowUpDate", "promise", "promiseDueDate", "notes", "assignee", "lastContactDate",
+  "nextFollowUpDate", "notes", "assignee", "lastContactDate",
 ];
 const ACTIVITY_DIFF_FIELDS = [
   "title", "date", "prong", "eventTag", "status", "preEts", "notes", "assignee", "contactIds", "archivedAt",
+  "promise", "promiseDueDate", "promiseStatus",
 ];
 
 function diffFields(mine, theirs, fieldList) {
@@ -75,15 +91,15 @@ export function assertImportShape(file) {
   return migrateUp(file);
 }
 
-/** Schema upgrade seam (backend-spec-v2.md section 6): accepts any
- * schemaVersion at or below current and migrates up. v1 files run the full
- * content migration (src/lib/migrate.js); a v2 file is already current. */
+/** Schema upgrade seam (backend-spec-v2.md section 6, extended by
+ * backend-spec-v2.1.md section 4): accepts any schemaVersion at or below
+ * current and chains the upgrades in order (1->2->3). A v3 file is already
+ * current and passes through unchanged. */
 function migrateUp(file) {
-  if (file.schemaVersion === CURRENT_SCHEMA_VERSION) return file;
-  if (file.schemaVersion === 1) return migrate1to2(file);
-  // Unreachable in practice: assertImportShape's version gate above already
-  // rejects anything above CURRENT_SCHEMA_VERSION before this runs.
-  return { ...file, schemaVersion: CURRENT_SCHEMA_VERSION };
+  let f = file;
+  if (f.schemaVersion === 1) f = migrate1to2(f);
+  if (f.schemaVersion === 2) f = migrate2to3(f);
+  return f;
 }
 
 function mergeOneKind({ kind, localList, incomingList, lastSyncAt, diffFieldsList, labelFn, validate }) {
@@ -161,6 +177,15 @@ export function runMerge(db, { workspaceId, file, snapshotKind = "pre-import" })
 
   const lastSyncAt = settings.lastSyncAt;
 
+  // v2.1: repair (never reject) an incoming activity's promise/promiseStatus
+  // pair BEFORE validating/diffing it (backend-spec-v2.1.md section 4's
+  // referential-integrity paragraph: "repaired conservatively... or routed
+  // to needsFix"). This is the "repaired conservatively" branch; a record
+  // that is STILL inconsistent after this (a genuinely bad enum value, not
+  // an emptying-text/no-status case enforceInv9 already fixes) still fails
+  // validateActivity's INV-9 safety net below and is routed to needsFix.
+  const incomingActivities = (file.activities || []).map(enforceInv9);
+
   const contactsResult = mergeOneKind({
     kind: "contact",
     localList: localContacts,
@@ -173,26 +198,49 @@ export function runMerge(db, { workspaceId, file, snapshotKind = "pre-import" })
   const activitiesResult = mergeOneKind({
     kind: "activity",
     localList: localActivities,
-    incomingList: file.activities,
+    incomingList: incomingActivities,
     lastSyncAt,
     diffFieldsList: ACTIVITY_DIFF_FIELDS,
     labelFn: activityLabel,
     validate: validateActivity,
   });
 
-  for (const rec of contactsResult.toApply) contactsRepo.upsert(db, workspaceId, rec);
-  for (const rec of activitiesResult.toApply) activitiesRepo.upsert(db, workspaceId, rec);
+  // B1 (BLOCKER) + S3: apply the merge, scrub, re-project, and bump
+  // lastSyncAt all inside ONE transaction, so contact.promise/
+  // promiseDueDate/nextFollowUpDate never merge as an ordinary field and
+  // never read a half-updated state (backend-spec-v2.1.md section 4).
+  db.exec("BEGIN");
+  try {
+    for (const rec of contactsResult.toApply) contactsRepo.upsert(db, workspaceId, rec);
+    for (const rec of activitiesResult.toApply) activitiesRepo.upsert(db, workspaceId, rec);
 
-  // v2 INV-8 (backend-spec-v2.md section 6): after the merge, silently scrub
-  // any contactIds entry that no longer resolves to a contact in this
-  // workspace (a dangling id from a partial export). Never routed to
-  // needsFix; this runs over the WHOLE workspace, not just freshly merged
-  // records, since a dangling id can also point at a contact this same
-  // import just removed via a conflict/needsFix path.
-  activitiesRepo.scrubDanglingContactIds(db, workspaceId);
+    // v2 INV-8 (backend-spec-v2.md section 6): after the merge, silently
+    // scrub any contactIds entry that no longer resolves to a contact in
+    // this workspace (a dangling id from a partial export). Never routed to
+    // needsFix; this runs over the WHOLE workspace, not just freshly merged
+    // records, since a dangling id can also point at a contact this same
+    // import just removed via a conflict/needsFix path.
+    activitiesRepo.scrubDanglingContactIds(db, workspaceId);
 
-  // Fix 2: the ONLY settings write on import/migration is lastSyncAt.
-  settingsRepo.setLastSyncAt(db, workspaceId, nowISO());
+    // B1 (BLOCKER): re-project EVERY contact against the COMBINED
+    // (post-merge) activity set, reconciling nextFollowUpDate (INV-6) and
+    // bumping icsSequence/calendarDirty (S3) on any contact whose date
+    // changed. contact.promise/promiseDueDate are NEVER merged as an
+    // ordinary lastModified-wins field (see CONTACT_DIFF_FIELDS above);
+    // this is their only path to a new value on import. "Recomputing ALL
+    // contacts is the safe cheap version" per the spec.
+    for (const c of contactsRepo.listAll(db, workspaceId)) {
+      recomputePromiseProjection(db, workspaceId, c.id);
+    }
+
+    // Fix 2: the ONLY settings write on import/migration is lastSyncAt.
+    settingsRepo.setLastSyncAt(db, workspaceId, nowISO());
+
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 
   return {
     added: [...contactsResult.added, ...activitiesResult.added],
