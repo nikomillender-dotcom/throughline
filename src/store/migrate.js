@@ -320,3 +320,44 @@ export function migrate2to3(state) {
     weeklyThree: [],
   };
 }
+
+// ============================================================
+// v3 (contract.v3.js): schemaVersion 3 -> 4. Adds an empty `events: []` to
+// the store and bumps schemaVersion; touches nothing else. Idempotent via
+// the same threshold-gate pattern as needsMigration/needsMigration2to3
+// above (the v2.1 build-lesson fix: an exact-equality gate silently breaks
+// the moment a schema version it is NOT targeting starts to exist; a
+// threshold gate never has that failure mode). MUST be logic-identical to
+// the backend's migrate3to4 (integration-overview-v3.md section 5, step 3).
+// ============================================================
+
+/**
+ * True when a parsed store or backup file needs the 3 -> 4 upgrade.
+ * THRESHOLD check (< 4), same rationale as needsMigration/needsMigration2to3.
+ */
+export function needsMigration3to4(parsed) {
+  if (!parsed) return false;
+  const v = typeof parsed.schemaVersion === "number" ? parsed.schemaVersion : 0;
+  const sv = parsed.settings && typeof parsed.settings.schemaVersion === "number" ? parsed.settings.schemaVersion : 0;
+  return v < 4 || sv < 4;
+}
+
+/**
+ * Migrate a v3-shaped (schemaVersion 3, release "v2.1") store or backup-file
+ * object up to v4 (release "v3"). Returns a NEW object; never mutates the
+ * input. Idempotent via the integer schemaVersion gate. ASSUMES the input is
+ * already v3-shaped (chain migrate1to2, then migrate2to3, first).
+ */
+export function migrate3to4(state) {
+  if (!state) return state;
+  const already = state.schemaVersion === 4 && state.settings && state.settings.schemaVersion === 4;
+  if (already) return state;
+
+  return {
+    ...state,
+    app: "throughline",
+    schemaVersion: 4,
+    settings: { ...state.settings, schemaVersion: 4 },
+    events: Array.isArray(state.events) ? state.events : [],
+  };
+}
