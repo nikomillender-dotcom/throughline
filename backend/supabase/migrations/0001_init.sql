@@ -887,7 +887,35 @@ declare
   target_user_id uuid;
   stored_hash text;
   normalized_pin text := upper(trim(input_pin));
-  dummy_hash constant text := '$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$ZmFrZWZha2VmYWtlZmFrZWZha2VmYWtl';
+  -- SHOULD-FIX 3 (Frederick's v3 re-verify section 6, item 3): this MUST be
+  -- a genuine crypto_pwhash_str output, not a hand-built string, because
+  -- SF6's constant-time property depends on it actually PARSING as a valid
+  -- Argon2id encoded hash and triggering full argon2 work on the miss path.
+  -- The round-4 draft's dummy hash decoded to a 24-byte digest segment
+  -- (crypto_pwhash_str always emits 32), so a strict parser could reject it
+  -- at parse time and return fast, reopening the exact username-enumeration
+  -- timing oracle SF6 exists to close.
+  --
+  -- This value was generated with Node's `argon2` package (the same
+  -- library already an intentional dependency of this project's v1/v2/v2.1
+  -- backend), using libsodium's Argon2id INTERACTIVE parameters
+  -- (m=65536 KiB, t=2, p=1, which is what pgsodium's crypto_pwhash_str
+  -- produces by default), a 16-byte salt, and a 32-byte digest, matching
+  -- the real output shape byte-for-byte. Reproducible via:
+  --   node -e "require('argon2').hash('throughline-dummy-pin-verify-constant-not-a-real-secret',
+  --     {type:2,memoryCost:65536,timeCost:2,parallelism:1,hashLength:32}).then(h=>{
+  --       const [,a,v,params,s,d]=h.split('$');
+  --       const g=k=>params.match(new RegExp(k+'=(\\\\d+)'))[1];
+  --       console.log('$'+a+'$'+v+'$m='+g('m')+',t='+g('t')+',p='+g('p')+'$'+s+'$'+d);})"
+  -- This is not a secret (it verifies against a fixed, published plaintext
+  -- and is never compared against real user input); its only job is to
+  -- parse and cost the same as a real hash. Whether pgsodium's actual
+  -- Argon2id parser accepts this exact encoding remains a live-project
+  -- check (open-questions.md item 12.2, unchanged): this fix closes the
+  -- "hand-built, wrong digest length" defect Frederick found, it does not
+  -- by itself prove pgsodium compatibility, which no local tool can prove
+  -- (pgsodium is not available outside a live Supabase/Postgres install).
+  dummy_hash constant text := '$argon2id$v=19$m=65536,t=2,p=1$l37UEgel0xgYgQ/x+Hk+mg$7tNwroyXi2Udyf8jQMykMhEvjAZN9Wnomb8MH4u4nqs';
 begin
   select u.id into target_user_id from auth.users u
     where u.email = lower(trim(input_username)) || '@throughline.invalid';
@@ -1011,9 +1039,25 @@ create trigger trg_activity_contacts_reproject after insert or delete on activit
 -- REAL last-modified-wins optimistic concurrency; the round 3 sketch's
 -- unconditional `on conflict do update` was "last writer to ARRIVE wins",
 -- a lost-update bug on exactly the multi-device sync path v3 exists for.
--- DRAFT SKETCH, still not a complete saveContact (full INV set, create-vs-
--- update nuances remain a build-round carry-over from backend-spec-v3.md
--- section 4).
+--
+-- SHOULD-FIX (Frederick's v3 re-verify section 6, item 2, "the LWW conflict
+-- signal"): the round-4 draft's UPDATE-branch no-op on a stale
+-- expected_last_modified was silent, returning the id as if the write had
+-- applied, so the caller could not tell "applied" from "rejected-stale"
+-- without an indirect re-fetch-and-diff. Fixed here: save_contact now
+-- returns whether the write actually applied AND the row's current
+-- last_modified (post-write on success, unchanged-on-server on rejection),
+-- via OUT parameters, so PostgREST/supabase-js's rpc() surfaces a single
+-- JSON object `{ applied, current_last_modified }` (the caller already has
+-- input_id, no need to echo it back) and the adapter can drive the "pick a
+-- version" MergeResult UI directly from this one call, no second round trip
+-- required to merely detect the conflict (a second call is still needed to
+-- fetch the full current record if the UI wants to show it). NOTE: the OUT
+-- parameters are named to avoid colliding with the `contacts.id` column
+-- inside this function's own SQL (an unqualified `id` OUT-param name is
+-- genuinely ambiguous against the INSERT's column list under Postgres'
+-- plpgsql variable-substitution rules; caught by a real local-Postgres test
+-- failure while building this fix, not theoretical).
 create or replace function save_contact(
   target_workspace_id uuid,
   input_id uuid,
@@ -1032,13 +1076,16 @@ create or replace function save_contact(
   input_status contact_status,
   input_archived_reason text,
   input_cadence_override_days integer,
-  expected_last_modified timestamptz default null
-) returns uuid
+  expected_last_modified timestamptz default null,
+  out applied boolean,
+  out current_last_modified timestamptz
+) returns record
 language plpgsql security definer set search_path = 'public' as $$
 begin
   if not is_workspace_member(target_workspace_id) then
     raise exception 'not a member of this workspace';
   end if;
+
   insert into contacts (
     workspace_id, id, org, contact_name_enc, job_title, email_enc, phone_enc,
     prong, stage, event_tag, last_contact_date, next_follow_up_date,
@@ -1061,17 +1108,20 @@ begin
     next_action_text = excluded.next_action_text, notes_enc = excluded.notes_enc,
     status = excluded.status, archived_reason = excluded.archived_reason,
     cadence_override_days = excluded.cadence_override_days
-    where expected_last_modified is null or contacts.last_modified = expected_last_modified;
-  -- When expected_last_modified is supplied and does not match the
-  -- CURRENT row, the WHERE clause makes the UPDATE branch a no-op (this
-  -- caller's write is simply not applied); it does NOT raise, so the
-  -- caller must re-fetch (list_contacts/get_contact) and compare to detect
-  -- the conflict and surface the "pick a version" UI. A stronger version
-  -- would have this function RETURN whether it actually applied; not done
-  -- this round, flagged as a build-round refinement, not a correctness gap
-  -- (the row is never silently clobbered either way, which is the bug
-  -- SF13 named).
-  return input_id;
+    where expected_last_modified is null or contacts.last_modified = expected_last_modified
+  returning contacts.last_modified into current_last_modified;
+
+  if current_last_modified is null then
+    -- The INSERT did not fire (id already existed) and the DO UPDATE's
+    -- WHERE excluded this row (expected_last_modified was stale): nothing
+    -- was written. Report that plainly, and hand back the row's ACTUAL
+    -- current value from the server so the caller need not guess.
+    applied := false;
+    select c.last_modified into current_last_modified from contacts c
+      where c.workspace_id = target_workspace_id and c.id = input_id;
+  else
+    applied := true;
+  end if;
 end; $$;
 
 create or replace function list_contacts(
@@ -1125,6 +1175,13 @@ end; $$;
 -- SECURITY DEFINER RPC path events now requires. is_workspace_member is
 -- the FIRST statement in every one, per H12's rule and Frederick's exact
 -- instruction.
+-- SHOULD-FIX (the LWW conflict signal, save_event's half): same fix as
+-- save_contact, applied via OUT parameters. Also closes a real correctness
+-- gap the round-4 draft had: on a REJECTED (stale) write, the draft still
+-- unconditionally synced event_partners/event_attendees from the caller's
+-- input arrays, which could leave a stale event ROW paired with FRESH join
+-- rows, an inconsistent partial write. The join sync now only runs when the
+-- main row write actually applied.
 create or replace function save_event(
   target_workspace_id uuid,
   input_id uuid,
@@ -1139,8 +1196,10 @@ create or replace function save_event(
   input_attended_count integer,
   input_young_adult_count integer,
   input_notes text,
-  expected_last_modified timestamptz default null
-) returns uuid
+  expected_last_modified timestamptz default null,
+  out applied boolean,
+  out current_last_modified timestamptz
+) returns record
 language plpgsql security definer set search_path = 'public' as $$
 begin
   if not is_workspace_member(target_workspace_id) then
@@ -1162,7 +1221,16 @@ begin
     reminder_leads_minutes = excluded.reminder_leads_minutes,
     attended_count = excluded.attended_count, young_adult_count = excluded.young_adult_count,
     notes_enc = excluded.notes_enc
-    where expected_last_modified is null or events.last_modified = expected_last_modified;
+    where expected_last_modified is null or events.last_modified = expected_last_modified
+  returning events.last_modified into current_last_modified;
+
+  if current_last_modified is null then
+    applied := false;
+    select e.last_modified into current_last_modified from events e
+      where e.workspace_id = target_workspace_id and e.id = input_id;
+    return; -- do NOT sync join rows against a row write that was rejected
+  end if;
+  applied := true;
 
   -- Sync event_partners / event_attendees from the input id arrays,
   -- SF3-safe (insert missing, delete removed, never an in-place update
@@ -1180,8 +1248,6 @@ begin
   insert into event_attendees (workspace_id, event_id, contact_id)
     select target_workspace_id, input_id, cid from unnest(coalesce(input_attendee_partner_ids, '{}')) as cid
     on conflict do nothing;
-
-  return input_id;
 end; $$;
 
 create or replace function list_events(
