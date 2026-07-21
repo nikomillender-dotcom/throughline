@@ -122,6 +122,55 @@ async function main() {
   });
   check("LIVE resize to 1280px: main pane does not double-render the phone partner list", mainListDuplicated === 0);
 
+  // v3 desktop-fix round (Edelgard, D1/D2/D3): STRENGTHENED per the gate's
+  // own instruction. The checks above only ever asserted .rail-nav's
+  // `display` MODE (flex vs none), which is exactly the class of assertion
+  // that stayed green on the broken layout too: .rail-nav genuinely WAS
+  // display:flex at desktop width before this fix, it just collapsed to
+  // its own content height (~495px of a 900px-tall viewport here) instead
+  // of filling the shell, because #nav-wrap (its parent) was never a flex
+  // container. A display-mode check alone can never catch that class of
+  // bug again; a real geometry readout can. Also asserts the phone header
+  // is gone at desktop width (D3) and .app-shell is horizontally balanced,
+  // not flush against the rail with a dead gutter on the far side (D2),
+  // BOTH on this exact live-resize path, not just a fresh boot.
+  const shellGeometryAtDesktop = await page.evaluate(() => {
+    const rail = document.querySelector(".rail-nav");
+    const shell = document.querySelector(".app-shell");
+    const headerWrap = document.getElementById("app-header-wrap");
+    const listRail = document.getElementById("desktop-list-rail");
+    const railRect = rail.getBoundingClientRect();
+    const shellRect = shell.getBoundingClientRect();
+    const listRailRect = listRail ? listRail.getBoundingClientRect() : null;
+    // On Partners (where this check runs) the desktop list-rail is a real,
+    // non-empty sibling BETWEEN the nav rail and .app-shell; the "left gap"
+    // that must balance against the right gap is measured from whichever
+    // of those two actually sits immediately left of .app-shell, or the
+    // first live run of this exact check (comparing against the bare
+    // rail's edge while a 320px list-rail sat in between) reports a false
+    // imbalance that has nothing to do with D2.
+    const leftEdge = listRailRect && listRailRect.width > 0 ? listRailRect.right : railRect.right;
+    return {
+      innerHeight: window.innerHeight,
+      railHeight: railRect.height,
+      headerWrapDisplay: getComputedStyle(headerWrap).display,
+      shellLeftGap: shellRect.left - leftEdge,
+      shellRightGap: window.innerWidth - shellRect.right,
+    };
+  });
+  check(
+    "LIVE resize to 1280px: rail-nav fills the FULL viewport height, not just its own content (D1)",
+    Math.abs(shellGeometryAtDesktop.railHeight - shellGeometryAtDesktop.innerHeight) <= 2
+  );
+  check(
+    "LIVE resize to 1280px: the shipped phone header (#app-header-wrap) is hidden, only the rail wordmark shows (D3)",
+    shellGeometryAtDesktop.headerWrapDisplay === "none"
+  );
+  check(
+    "LIVE resize to 1280px: .app-shell is horizontally balanced between the rail and the viewport edge, not flush-left with a dead gutter (D2)",
+    Math.abs(shellGeometryAtDesktop.shellLeftGap - shellGeometryAtDesktop.shellRightGap) <= 2
+  );
+
   // ---- LIVE resize BACK to PHONE width, no reload ----
   await page.setViewport(PHONE);
   await page.waitForFunction(
@@ -133,6 +182,17 @@ async function main() {
   railDisplay = await page.evaluate(() => getComputedStyle(document.querySelector("#nav-wrap .rail-nav")).display);
   check("LIVE resize back to 390px (no reload): tabbar visible again (flex)", tabbarDisplay === "flex");
   check("LIVE resize back to 390px (no reload): rail-nav hidden again (none)", railDisplay === "none");
+
+  // The D3 fix is scoped to the desktop media query; resizing back down
+  // must restore the shipped phone header exactly as before (zero phone
+  // regression from a fix that only ever touches @media (min-width: 960px)).
+  const headerWrapDisplayAtPhone = await page.evaluate(
+    () => getComputedStyle(document.getElementById("app-header-wrap")).display
+  );
+  check(
+    "LIVE resize back to 390px: the phone header is visible again (D3 fix is desktop-only, no phone regression)",
+    headerWrapDisplayAtPhone !== "none"
+  );
 
   console.log(`\n${results.filter((r) => r.ok).length}/${results.length} checks passed. Page errors: ${errors.length}`);
   if (errors.length) { console.log("Errors:", errors); process.exitCode = 1; }

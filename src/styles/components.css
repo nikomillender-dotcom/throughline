@@ -548,6 +548,16 @@ dialog.confirm-dialog::backdrop {
   width: var(--rail-width);
   flex-shrink: 0;
   flex-direction: column;
+  /* D1 fix (v3 desktop-fix round): #nav-wrap becomes a column flex
+     container at desktop widths (base.css); this flex:1 1 auto is what
+     lets .rail-nav, its one visible child, actually GROW to consume the
+     parent's full (already-stretched) height, instead of collapsing to
+     its own content height. Without this, #nav-wrap being tall does
+     nothing for .rail-nav, since a bare flex-direction:column on the
+     parent does not itself stretch a child along the MAIN axis, only
+     flex:1 does. See base.css's own comment on this same fix for the
+     full root-cause writeup. */
+  flex: 1 1 auto;
   background: #F7F3EC;
   border-right: 1px solid var(--hairline);
   padding: var(--sp-6) var(--sp-3);

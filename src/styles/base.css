@@ -170,10 +170,70 @@ main#app-main {
   #nav-wrap .tabbar { display: none; }
   #nav-wrap .rail-nav { display: flex; }
   #desktop-body { flex-direction: row; }
+
+  /* D1 fix (v3 desktop-fix round, Edelgard): #nav-wrap is a flex ITEM of
+     #desktop-body (row), so it already stretches to the full 100dvh cross-
+     size (verified live: getBoundingClientRect height === innerHeight).
+     But .rail-nav (its CHILD) is an ordinary block-level <nav>, and a
+     block child never auto-fills a tall parent's height just because the
+     parent is tall; it was sizing to its own CONTENT (~495px of nav items),
+     leaving the rail's background, active-state highlighting, and the
+     bottom-pinned account chip stranded a bit past half the screen, with
+     the rest reading as plain page background (the exact defect: "the
+     sidebar hard-stops a little past half the screen height"). Root cause
+     confirmed live via getComputedStyle before this fix: .rail-nav height
+     494.8px at a 1440px-tall viewport, #nav-wrap display:block (not a flex
+     container), so nothing told the child to stretch. Fixed by making
+     #nav-wrap itself a column flex container and letting its one visible
+     child (.rail-nav) grow to fill it (flex:1 1 auto on .rail-nav itself,
+     components.css), the SAME explicit flex/height-chain idiom already
+     used for #app-root -> #desktop-body -> .app-shell, rather than a
+     percentage-height rule that would work but breaks the codebase's own
+     established pattern. */
+  #nav-wrap { display: flex; flex-direction: column; }
+
+  /* D3 fix: the shipped v2.1 PHONE header (#app-header-wrap: the wordmark +
+     the sync-chip slot) is still unconditionally shown at every width
+     except onboarding (app.js's dispatch() only ever sets header display
+     to "none" for that one route). At desktop widths the rail nav already
+     carries the ONE wordmark (section 5.1) and its own live sync dot
+     (nav.js's #rail-sync-dot/#rail-sync-label, painted by
+     syncChip.js's paintRailDot on every status change regardless of
+     whether the header chip itself is visible), and the right context
+     rail's "This device" card also carries sync state (section 5.3). So
+     the phone header is genuinely redundant chrome at desktop width, not a
+     second required home for anything: it was rendering "Throughline"
+     a second time (confirmed live: page text contained "Throughline"
+     twice, once from .rail-nav__wordmark, once from .wordmark inside
+     .app-header) plus a duplicate "Synced just now" pill. Hiding it here
+     leaves the sync chip's live-region announcements and its rail-dot
+     paint untouched (syncChip.js's render() always paints the rail dot
+     first, keyed off #rail-sync-dot's presence, never off the header
+     chip's visibility), so nothing about the sync SIGNAL is lost, only the
+     redundant phone-shaped chrome. Scoped to this desktop-only media
+     query; zero effect on phone. */
+  #app-header-wrap { display: none; }
+
+  /* D2 fix: the desktop override below used to set `margin-left: 0` only,
+     leaving margin-right at the base rule's "auto" (.app-shell { margin: 0
+     auto } above). In a flex row, an auto LEFT margin of 0 plus an auto
+     RIGHT margin means ALL the leftover width past the 720px cap collects
+     on the right as dead space, and the whole spine (plus the right
+     context rail nested inside it, e.g. Today's "Coming up"/"Backup"/
+     "This device" cards) reads as crammed against the left rail with a
+     wide empty gutter beyond it: confirmed live at 2560px wide, .app-shell
+     sat at x:210 (flush against the 210px rail nav) with its right edge at
+     x:930, leaving 1630px of dead page background, exactly the "everything
+     crams top-left, the right third is dead space" defect. Dropping the
+     one-sided override restores real centering (both margins auto) within
+     whatever width .app-shell actually has left after the rail nav (and,
+     on Partners/Events/Settings, the list rail too), which is what
+     frontend-spec-v3.md section 5 calls the calm, centered spine, "rails
+     balanced" on either side, not a busier or a lopsided center. */
   .app-shell {
     padding-left: var(--sp-6);
     padding-right: var(--sp-6);
-    margin-left: 0;
+    margin: 0 auto;
     max-width: 720px;
     flex: 1 1 auto;
   }

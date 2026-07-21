@@ -89,8 +89,49 @@ async function main() {
   const tabbarDisplay = await page.evaluate(() => getComputedStyle(document.querySelector(".tabbar")).display);
   const railDisplay = await page.evaluate(() => getComputedStyle(document.querySelector(".rail-nav")).display);
   console.log("Desktop width: tabbar display (want none):", tabbarDisplay, "rail-nav display (want flex):", railDisplay);
+  if (tabbarDisplay !== "none" || railDisplay !== "flex") errors.push(`desktop nav display mismatch: tabbar=${tabbarDisplay} rail=${railDisplay}`);
   const contextualLabel = await page.$eval("#rail-contextual-label", (el) => el.textContent.trim()).catch(() => "(missing)");
   console.log("Rail contextual label on Today:", contextualLabel);
+
+  // v3 desktop-fix round (Edelgard, D1/D2/D3 STRENGTHENED): a bare `display`
+  // readout above stays green even on the broken pre-fix layout (.rail-nav
+  // really was display:flex, it just collapsed to ~495px of content height
+  // instead of filling the shell). Real geometry is the only readout that
+  // can catch that class of regression; also checks the shipped phone
+  // header is truly gone (D3) and .app-shell sits balanced between the
+  // rail and the viewport edge, not flush-left with a dead gutter (D2).
+  const shellGeom = await page.evaluate(() => {
+    const rail = document.querySelector(".rail-nav");
+    const shell = document.querySelector(".app-shell");
+    const headerWrap = document.getElementById("app-header-wrap");
+    const railRect = rail.getBoundingClientRect();
+    const shellRect = shell.getBoundingClientRect();
+    return {
+      innerHeight: window.innerHeight,
+      railHeight: railRect.height,
+      headerWrapDisplay: getComputedStyle(headerWrap).display,
+      shellLeftGap: shellRect.left - railRect.right,
+      shellRightGap: window.innerWidth - shellRect.right,
+    };
+  });
+  console.log("Desktop shell geometry:", JSON.stringify(shellGeom));
+  if (Math.abs(shellGeom.railHeight - shellGeom.innerHeight) > 2) {
+    errors.push(`D1 regression: rail-nav height ${shellGeom.railHeight} does not fill viewport height ${shellGeom.innerHeight}`);
+  }
+  if (shellGeom.headerWrapDisplay !== "none") {
+    errors.push(`D3 regression: #app-header-wrap is visible at desktop width (display: ${shellGeom.headerWrapDisplay})`);
+  }
+  if (Math.abs(shellGeom.shellLeftGap - shellGeom.shellRightGap) > 2) {
+    errors.push(`D2 regression: .app-shell is not balanced (left gap ${shellGeom.shellLeftGap}, right gap ${shellGeom.shellRightGap})`);
+  }
+
+  // D4: the greeting must never interpolate the unset "You" placeholder as
+  // if it were a real name.
+  const greetingText = await page.$eval(".greeting", (el) => el.textContent).catch(() => "");
+  console.log("Today greeting:", greetingText);
+  if (/,\s*You\.?\s*$/.test(greetingText)) {
+    errors.push(`D4 regression: greeting shows the unset placeholder as a name ("${greetingText}")`);
+  }
 
   await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
   await new Promise((res) => setTimeout(res, 200));

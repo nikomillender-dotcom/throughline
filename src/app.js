@@ -22,6 +22,7 @@
 import { STORE_MODE, API_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./store/config.js";
 import { LocalStorageDataStore } from "./store/localStorageDataStore.js";
 import { HttpDataStore } from "./store/httpDataStore.js";
+import { truncate8 } from "./store/migrate.js";
 import { MockAuthStore } from "./store/mockAuthStore.js";
 import { SupabaseRestClient } from "./store/supabaseRestClient.js";
 import { SupabaseDataStore } from "./store/supabaseDataStore.js";
@@ -123,6 +124,40 @@ const ctx = {
   async completeSignup() {
     const account = await authStore.getSession();
     if (!account) return;
+    // D4 fix (v3 desktop-fix round, Edelgard): THL-CONTRACT-v3's own
+    // AccountInfo.username comment says the username "also seeds
+    // Settings.userName at signup," but nothing anywhere actually did
+    // this: defaultSettings() ships userName: "You" as a placeholder
+    // (a real, honest default from the pre-accounts v1/v2 era, back when
+    // Settings > Name was the only way to personalize the greeting, before
+    // a real chosen username ever existed to seed it from). With no
+    // seeding wired, EVERY v3 signup landed on Today still showing that
+    // untouched placeholder, and COPY.todayGreeting interpolated it
+    // exactly like a real name: "Here's what's due, You." (confirmed live,
+    // reproduced with a fresh throwaway signup account before this fix).
+    // Seeded here, for every STORE_MODE (not gated behind the mock-only
+    // markSeeded check below, since a real Supabase account needs this
+    // too), truncated to INV-8's 1..8-code-point ceiling with the exact
+    // truncate8 helper migrate.js already uses for its own non-empty-
+    // fallback case, so a long username degrades the same documented way
+    // a long v1 currentUser value already did, not a new rule.
+    //
+    // SELF-CAUGHT (found by the full suite sweep, not previously named):
+    // this write MUST be wrapped in ctx.withLocalMutation, matching the
+    // exact discipline repairPlaceholderUserName already uses below. Left
+    // unwrapped on the first pass, this fired store.subscribe()'s listener
+    // synchronously (settings write -> _notify -> the generic subscriber
+    // in boot(), suppressAutoRefresh false), which calls dispatch() WHILE
+    // still on #/signup and still signed in, i.e. before signUp.js's own
+    // signOut()+navigate("#/signin?created=1") sequence below has run. That
+    // premature dispatch redirected to #/onboarding (a fresh signup has no
+    // onboardedAt yet) and raced with the real navigation, and the visible
+    // symptom was the sign-in confirmation banner never showing (a real,
+    // reproduced regression this exact suite sweep caught: verify_v3_flows
+    // dropped from 27/27 to 26/27 the moment this line existed unwrapped).
+    // Wrapping suppresses that auto-dispatch for the duration of the write,
+    // the same way every other view's saveSettings call already does.
+    await ctx.withLocalMutation(() => store.saveSettings({ userName: truncate8(account.username) }));
     // markSeeded is an ADDITIVE mock-only helper; see the matching guard
     // and comment in signIn.js's afterSuccessfulSignIn.
     if (typeof authStore.markSeeded !== "function") return;
@@ -338,6 +373,56 @@ async function refreshSettingsAndChip() {
   ctx.settings = await store.getSettings();
 }
 
+/**
+ * D4 fix, the repair half (v3 desktop-fix round, Edelgard). completeSignup()
+ * closes the gap for every NEW signup from here on, but it never runs for
+ * an account created before this fix (e.g. Niko's own live v3 trial
+ * account), whose settings.userName is already persisted as the untouched
+ * "You" placeholder. Rather than leave that account showing "Here's what's
+ * due, You." forever unless someone happens to visit Settings > Name, do
+ * the repair the moment a real session and its settings are both in hand:
+ * if userName is still exactly the unset default AND the account's own
+ * username is a real, different value, adopt it, the same correction
+ * completeSignup() would have made at signup time had this fix shipped
+ * then. Deliberately checks the LITERAL "You" default value, not "any short
+ * name," to stay narrow.
+ *
+ * NAMED LIMITATION, not silently glossed over: this heuristic cannot tell
+ * "never touched" apart from "a user deliberately typed You into Settings >
+ * Name" (free text, 1..8 code points, INV-8 allows it), since both leave
+ * settings.userName holding the exact same string. In the everyday case
+ * (an account stuck on the untouched default) this repairs once and then
+ * stays quiet forever, because the repaired value is the account's own
+ * username, not "You" again. But if someone LATER deliberately renames
+ * themselves back to the literal word "You," the NEXT boot or sign-in would
+ * repair it away again, since nothing distinguishes that from the original
+ * unset state. Fixing that for real needs a dedicated "has userName ever
+ * been explicitly set" marker (the same nullable-timestamp pattern
+ * `onboardedAt`/`lastBackupAt` already use), which touches defaultSettings,
+ * every write site, and potentially the Supabase column mapping; a bigger
+ * surface than this round's actual, confirmed bug warrants. Left as a named
+ * gap rather than either overclaiming full correctness or over-building for
+ * a scenario nobody hit.
+ */
+async function repairPlaceholderUserName() {
+  if (!ctx.session || !ctx.settings) return;
+  if (ctx.settings.userName !== "You") return;
+  const uname = ctx.session.username;
+  if (!uname || uname === "You") return;
+  // Wrapped in withLocalMutation (matching settings/name.js's own save
+  // pattern): the SECOND call site for this repair runs from inside
+  // authStore.subscribeAuth's callback, which by then always runs AFTER
+  // boot() has already registered store.subscribe(). An unwrapped write
+  // here would fire that subscriber's own auto-dispatch() synchronously,
+  // mid-callback, on whatever route the hash still shows (e.g. still
+  // "#/signin" during a sign-in), which is exactly the premature-dispatch
+  // race the SELF-CAUGHT bug in this same callback already fixed once for
+  // a different trigger; suppressing it here closes the same class of race
+  // for this new write rather than reopening it.
+  await ctx.withLocalMutation(() => store.saveSettings({ userName: truncate8(uname) }));
+  ctx.settings = await store.getSettings();
+}
+
 async function boot() {
   const bootEl = document.getElementById("boot-state");
 
@@ -386,6 +471,7 @@ async function boot() {
   }
 
   ctx.settings = ctx.session ? await store.getSettings() : null;
+  await repairPlaceholderUserName();
 
   bootEl.remove();
   document.getElementById("app-root").style.display = "";
@@ -465,6 +551,7 @@ async function boot() {
       }
     }
     ctx.settings = ctx.session ? await store.getSettings() : null;
+    await repairPlaceholderUserName();
     if (routeAtNotifyTime === "signin" || routeAtNotifyTime === "signup") return;
     dispatch();
   });
