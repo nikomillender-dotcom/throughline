@@ -32,6 +32,28 @@ export async function mount(main, ctx) {
     reviewing: false,
   };
 
+  // SF-A fix (Frederick's v3 checkpoint): attached ONCE here, outside
+  // renderCard, never per-card. The old code called
+  // `main.addEventListener("keydown", ...)` INSIDE renderCard, and `main`
+  // itself persists across every card (only its innerHTML is replaced), so
+  // a fresh listener accumulated on every single card render, each closing
+  // over the PRIOR card's already-detached noBtn/yesBtn. Frederick's own
+  // headless-Chrome probe reproduced this: 3 ArrowRight presses fired
+  // decide() 6 times. This handler instead reads the CURRENT card's
+  // buttons live, by id, at event time, so there is never a stale closure
+  // to re-fire, and it is removed on unmount (below) so navigating away
+  // from this route can never leave a dangling listener on `main` either.
+  function onMigrationKeydown(e) {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const noBtn = main.querySelector("#migration-no");
+    const yesBtn = main.querySelector("#migration-yes");
+    if (!noBtn || !yesBtn) return; // not on a card screen right now; no-op
+    e.preventDefault();
+    if (e.key === "ArrowLeft") noBtn.click();
+    else yesBtn.click();
+  }
+  main.addEventListener("keydown", onMigrationKeydown);
+
   renderSummary();
 
   function finishIfDone() {
@@ -64,14 +86,16 @@ export async function mount(main, ctx) {
     main.querySelector("#review-skip")?.addEventListener("click", () => renderComplete());
   }
 
-  function announceCard(decision) {
+  // N-b fix (Frederick's v3 checkpoint): announces the NEXT candidate's
+  // name too, not just the ordinal + decision, so a screen-reader user
+  // hears who they're about to review without navigating to find out.
+  function announceCard(decision, next) {
     const region = document.getElementById("live-region");
     if (!region) return;
     const total = state.totalDuplicates;
     const doneCount = total - state.duplicates.length;
-    const msg = decision
-      ? COPY.migrationDecisionAnnounce(doneCount, total, decision)
-      : COPY.migrationCardCount(doneCount + 1, total);
+    let msg = COPY.migrationDecisionAnnounce(doneCount, total, decision);
+    if (next) msg += ` ${COPY.migrationNextCandidate(next.localLabel)}`;
     region.textContent = "";
     window.setTimeout(() => { region.textContent = msg; }, 30);
   }
@@ -114,18 +138,16 @@ export async function mount(main, ctx) {
           // treat it the same as "No" from the user's point of view.
         }
       }
-      announceCard(isYes ? "merged" : "kept both");
+      announceCard(isYes ? "merged" : "kept both", state.duplicates[0]);
       renderCard();
     }
 
     noBtn.addEventListener("click", () => decide(false));
     yesBtn.addEventListener("click", () => decide(true));
 
-    // N4: arrow keys are a BONUS, never the only path; both are real buttons already.
-    main.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowLeft") { e.preventDefault(); noBtn.click(); }
-      else if (e.key === "ArrowRight") { e.preventDefault(); yesBtn.click(); }
-    });
+    // N4: arrow keys are a BONUS, never the only path; both are real buttons
+    // already. The keydown LISTENER itself lives at mount level now
+    // (onMigrationKeydown, above), attached once; nothing to wire per card.
 
     yesBtn.focus();
   }
@@ -186,4 +208,12 @@ export async function mount(main, ctx) {
     });
     main.querySelector("#migration-continue").focus();
   }
+
+  // SF-A's other half: the composition root's router already supports a
+  // per-view unmount hook (app.js's `currentUnmount`, called before every
+  // route change) precisely for cases like this one. Returning it here
+  // means a navigation AWAY from #/migration-review removes
+  // onMigrationKeydown too, so no listener is ever left on `main` past
+  // this screen's own lifetime.
+  return () => main.removeEventListener("keydown", onMigrationKeydown);
 }

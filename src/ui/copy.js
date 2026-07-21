@@ -197,6 +197,7 @@ export const COPY = {
   migrationOnThisDevice: (n) => `On this device: ${n}`,
   migrationAlreadyInAccount: (n) => `Already in your account: ${n}`,
   migrationDecisionAnnounce: (index, total, decision) => `Card ${index} of ${total}, ${decision}.`,
+  migrationNextCandidate: (label) => `Next up: ${label}.`, // N-b: names the next card, not just its ordinal
   migrationAllDone: "All matches reviewed.",
   migrationDateFixHelp: "These partners need a next follow-up date before they can stay active.",
   migrationDateFixSave: "Save",
