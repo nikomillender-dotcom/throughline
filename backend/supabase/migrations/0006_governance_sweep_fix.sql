@@ -1,0 +1,26 @@
+-- Throughline v3 ACCOUNTS, 0006_governance_sweep_fix.sql
+--
+-- Build round (Hubert). Found while compiling the H12 SECURITY DEFINER
+-- governance table for the build report (Frederick's checklist item 4, "a
+-- permanent line... re-enumerate the list on any new definer function"):
+-- `audit_pii_softflag` (0002_contacts_activities_parity.sql) is SECURITY
+-- DEFINER, takes a target_workspace_id argument, and had NEITHER an
+-- is_workspace_member() guard NOR an EXECUTE revoke. It is only ever
+-- CALLED internally from save_activity/update_activity_note/
+-- update_activity_promise (already-guarded definer functions, whose
+-- internal calls run with the OWNER's privileges regardless of any
+-- grant/revoke on the callee), so the missing revoke was a real, if
+-- narrow, gap: a directly-authenticated client could call
+-- `audit_pii_softflag(<someone else's workspace_id>, ...)` and insert an
+-- arbitrary row into that OTHER workspace's audit_log (which has RLS
+-- enabled with only a SELECT policy, no INSERT policy for any client role,
+-- normally making a direct insert impossible; this DEFINER function
+-- bypassed that). Impact is audit-log pollution, not a PII leak or data
+-- corruption of any real record, but it is exactly the class of gap this
+-- sweep exists to catch before it grows silently. Fixed the same way
+-- get_pii_key/encrypt_pii/decrypt_pii/verify_recovery_pin/
+-- record_admin_reset are fixed: EXECUTE revoked from public/anon/
+-- authenticated (the internal callers are unaffected, they run as the
+-- function OWNER, which always has implicit execute on functions the same
+-- owner created).
+revoke execute on function audit_pii_softflag(uuid, text, uuid, text[]) from public, anon, authenticated;

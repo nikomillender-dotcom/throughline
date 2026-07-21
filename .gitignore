@@ -8,3 +8,8 @@ verification/out/
 # committed for reproducible installs, unlike the front end's zero-dep
 # scratch installs above.
 !backend/package-lock.json
+
+# v3 Supabase backend (Hubert): pglite + argon2 are dev-only, used to verify
+# the Postgres migration locally (no live Supabase project exists). Lock
+# file committed for the same reproducible-install reason as above.
+!backend/supabase/package-lock.json

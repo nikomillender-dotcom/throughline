@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 4,
+  "contacts": [
+    {
+      "id": "c0ffee00-0000-4000-8000-000000000001",
+      "org": "State Fair Workforce Booth",
+      "contactName": "Pat Alvarez",
+      "jobTitle": "Outreach Coordinator",
+      "email": "pat@workforce.example",
+      "phone": "512-555-0110",
+      "prong": "employer",
+      "stage": "established",
+      "eventTag": "",
+      "lastContactDate": "2026-06-20",
+      "nextFollowUpDate": "2026-07-12",
+      "nextActionText": "Follow up on job shadow list",
+      "notes": "Trial data, fixture only",
+      "status": "active",
+      "archivedReason": "",
+      "cadenceOverrideDays": null
+    },
+    {
+      "id": "c0ffee00-0000-4000-8000-000000000002",
+      "org": "Central High School",
+      "contactName": "Jordan Lee",
+      "jobTitle": "Transition Specialist",
+      "email": "",
+      "phone": "",
+      "prong": "school",
+      "stage": "new",
+      "eventTag": "",
+      "lastContactDate": null,
+      "nextFollowUpDate": "2026-08-01",
+      "nextActionText": "Introduce the job fair",
+      "notes": "",
+      "status": "active",
+      "archivedReason": "",
+      "cadenceOverrideDays": null
+    }
+  ],
+  "activities": [
+    {
+      "id": "c0ffee00-0000-4000-8000-000000000003",
+      "date": "2026-06-20",
+      "title": "State Fair booth walkthrough",
+      "prong": "employer",
+      "eventTag": "",
+      "deliverableCode": null,
+      "preEts": true,
+      "status": "completed",
+      "partnerTypes": ["workforce-solutions-staff"],
+      "reportParagraph": "",
+      "pasteTarget": "",
+      "assignee": "niko",
+      "source": "manual",
+      "notes": "Trial data, fixture only",
+      "contactIds": ["c0ffee00-0000-4000-8000-000000000001"],
+      "promise": "Send job shadow list",
+      "promiseDueDate": "2026-07-10",
+      "promiseStatus": "open"
+    }
+  ],
+  "events": [
+    {
+      "id": "c0ffee00-0000-4000-8000-000000000004",
+      "name": "Fall Job Fair",
+      "eventDate": "2026-09-15",
+      "eventTime": "09:00",
+      "prongs": ["employer", "school"],
+      "includedPartnerIds": ["c0ffee00-0000-4000-8000-000000000001"],
+      "attendeePartnerIds": [],
+      "attendeeNames": "Walk-in attendee, another walk-in",
+      "reminderLeadsMinutes": [10080, 1440, 0],
+      "attendedCount": null,
+      "youngAdultCount": null,
+      "notes": "Fixture-only sample event"
+    }
+  ]
+}

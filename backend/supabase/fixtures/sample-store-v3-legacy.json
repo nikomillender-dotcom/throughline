@@ -1,0 +1,24 @@
+{
+  "schemaVersion": 3,
+  "contacts": [
+    {
+      "id": "1e6acc00-0000-4000-8000-000000000001",
+      "org": "Legacy Org (pre-v3 device)",
+      "contactName": "Sam Rivera",
+      "jobTitle": "",
+      "email": "",
+      "phone": "",
+      "prong": "community",
+      "stage": "warming",
+      "eventTag": "",
+      "lastContactDate": "2026-05-01",
+      "nextFollowUpDate": "2026-07-30",
+      "nextActionText": "Check in",
+      "notes": "",
+      "status": "active",
+      "archivedReason": "",
+      "cadenceOverrideDays": null
+    }
+  ],
+  "activities": []
+}
