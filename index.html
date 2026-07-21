@@ -15,6 +15,11 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Throughline">
 <link rel="apple-touch-icon" href="./icons/apple-touch-icon-180.png">
+<!-- BRAND-MARK.md section 3: full-color Weave for the install glyphs
+     (icon-192 above), the monochrome reduction for the tiny favicon sizes
+     where the full weave's gaps collapse and alias. -->
+<link rel="icon" href="./icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="./icons/favicon-16.png" sizes="16x16" type="image/png">
 <link rel="icon" href="./icons/icon-192.png" type="image/png">
 
 <style>
@@ -34,34 +39,61 @@
 <div id="app-root" style="display:none">
   <a class="skip-link" href="#app-main">Skip to main content</a>
 
-  <div class="app-shell">
-    <div id="app-header-wrap">
-      <header class="app-header">
-        <a class="wordmark" href="#/today">
-          <svg class="wordmark__mark" width="26" height="14" viewBox="0 0 26 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
-            <circle cx="3" cy="7" r="2.2"/><circle cx="13" cy="7" r="2.2"/><circle cx="23" cy="7" r="2.2"/>
-            <path d="M5 7h6M15 7h6"/>
-          </svg>
-          Throughline
-        </a>
-        <span id="backup-chip" class="chip chip--muted">Last backup: never</span>
-      </header>
+  <!-- v3 (frontend-spec-v3.md section 5): #desktop-body is the flex-row
+       wrapper at >=960px (rail-nav | list-rail | app-shell). Below 960px it
+       is a plain flex-column and behaves exactly like the shipped v2.1
+       shell (nav-wrap's .tabbar renders at the bottom, list-rail stays
+       empty/hidden). See base.css for the breakpoint rules. -->
+  <div id="desktop-body">
+    <!-- v3: nav-wrap now renders BOTH the mobile .tabbar and the desktop
+         .rail-nav on every dispatch (nav.js); CSS shows exactly one per
+         breakpoint, so no JS resize listener is needed and the inactive one
+         is never in the tab order or a11y tree (display:none). -->
+    <div id="nav-wrap"></div>
+    <!-- v3: populated by the current section's own mountListRail() (Partners,
+         Events, Settings) at desktop widths only; empty + CSS-hidden
+         everywhere else, per section 5.4's master-detail layout. -->
+    <div id="desktop-list-rail"></div>
+
+    <div class="app-shell">
+      <div id="app-header-wrap">
+        <header class="app-header">
+          <a class="wordmark" href="#/today">
+            <svg class="wordmark__mark" width="22" height="22" viewBox="0 0 100 100" aria-hidden="true">
+              <path d="M25,34 L75,34" stroke="#B67A00" stroke-width="10" stroke-linecap="round" fill="none"/>
+              <path d="M25,66 L75,66" stroke="#6A4C93" stroke-width="10" stroke-linecap="round" fill="none"/>
+              <path d="M50,28 L50,72" stroke="#C15F3C" stroke-width="10" stroke-linecap="round" fill="none"/>
+              <path d="M25,50 L75,50" stroke="#1D6A8C" stroke-width="10" stroke-linecap="round" fill="none"/>
+            </svg>
+            Throughline
+          </a>
+          <!-- v3: the sync chip takes the header slot the v2.1 backup chip
+               used (frontend-spec-v3.md section 7). id kept as backup-chip
+               for the id itself is no longer semantically accurate, so
+               sync-chip-root is the new mount point; backup-chip is retired
+               (see the build report deviation note). -->
+          <span id="sync-chip-root"></span>
+        </header>
+      </div>
+
+      <!-- v2.1: moved OUT of #app-header-wrap. app.js sets that wrap's
+           display:none on the onboarding route, and a display:none live
+           region never announces to AT (a real bug this round's onboarding
+           Back-button step-indicator announcement (A1, W4) would otherwise
+           silently hit). The shared live region must survive on EVERY route. -->
+      <div id="live-region" class="visually-hidden" aria-live="polite" role="status"></div>
+
+      <main id="app-main" tabindex="-1"></main>
     </div>
-
-    <!-- v2.1: moved OUT of #app-header-wrap. app.js sets that wrap's
-         display:none on the onboarding route, and a display:none live
-         region never announces to AT (a real bug this round's onboarding
-         Back-button step-indicator announcement (A1, W4) would otherwise
-         silently hit). The shared live region must survive on EVERY route. -->
-    <div id="live-region" class="visually-hidden" aria-live="polite" role="status"></div>
-
-    <main id="app-main" tabindex="-1"></main>
   </div>
 
-  <div id="nav-wrap"></div>
   <!-- v2: the Add pop-menu lives here, a sibling of the tab bar, mounted
        once at boot (src/ui/components/addMenu.js) so it survives route
-       changes cleanly (frontend-spec-v2.md section 1.3). -->
+       changes cleanly (frontend-spec-v2.md section 1.3). v3 (R-A): this
+       stays the phone-only add affordance; at desktop widths its only
+       trigger (#add-tab-btn, inside .tabbar) is display:none and therefore
+       unreachable, so this element is naturally inert on desktop without
+       any extra code. -->
   <div id="add-menu-root"></div>
 </div>
 

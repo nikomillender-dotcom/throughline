@@ -73,6 +73,10 @@
 .partner-row--archived {
   opacity: 0.65;
 }
+/* v3: events.js reuses .partner-row for an <a> (not a <button>); needs its
+   own text-decoration reset and an active-row state for desktop master-detail. */
+a.partner-row { text-decoration: none; display: block; }
+.partner-row--active { border-color: var(--primary); background: var(--primary-soft, rgba(15,92,86,0.06)); }
 .partner-row__top {
   display: flex;
   justify-content: space-between;
@@ -434,3 +438,100 @@
   border-bottom: 1px solid var(--hairline);
 }
 .chip-picker__option:last-child { border-bottom: none; }
+
+/* ============================================================================
+   v3 (frontend-spec-v3.md): the Today desktop grid + events strip, the
+   Events card, and the desktop list-rail shell. Phone markup above this
+   line renders unchanged (section 8); everything here is additive and
+   either desktop-gated in JS (isDesktopWidth()) or CSS-inert on phone.
+   ============================================================================ */
+
+/* ---- Today (desktop): center spine + right context rail (section 5.3) ---- */
+.today-grid { display: block; }
+@media (min-width: 960px) {
+  .today-grid { display: grid; grid-template-columns: 1fr 260px; gap: var(--sp-6); align-items: start; }
+}
+.today-grid__aside { display: flex; flex-direction: column; gap: var(--sp-3); }
+.ctxbox {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: var(--sp-3);
+}
+.ctxbox__t {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 var(--sp-2);
+}
+
+/* ---- The events strip (section 5.3): a compact strip under the hero, NOT
+   a second dashboard. The triage queue stays the sole hero below it. ---- */
+.evstrip {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius-card);
+  padding: var(--sp-3);
+  margin-bottom: var(--sp-4);
+}
+.evstrip__eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-text, var(--warm-accent));
+  margin: 0 0 var(--sp-2);
+}
+.evstrip__row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 0.9rem;
+  padding: 3px 0;
+}
+.evstrip__row a { text-decoration: none; color: var(--ink); }
+.evstrip__row a:hover { text-decoration: underline; }
+
+/* ---- The event card (section 6.2) ---- */
+.ev-prongs { margin: var(--sp-2) 0 var(--sp-3); display: flex; gap: var(--sp-2); flex-wrap: wrap; }
+.ev-attendee-freehand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+}
+.ev-attachment-list { list-style: none; margin: 0 0 var(--sp-3); padding: 0; }
+.ev-attachment-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.ev-attachment-row__icon {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--muted);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 2px 5px;
+  flex-shrink: 0;
+}
+.ev-postevent {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  padding: var(--sp-4);
+  margin: var(--sp-4) 0;
+}
+.ev-postevent__fields { display: flex; gap: var(--sp-3); }
+.ev-postevent__fields .field { flex: 1; text-align: center; }
+.ev-postevent__fields input { text-align: center; font-family: var(--font-serif); font-size: 1.3rem; font-weight: 700; }
+
+@media (max-width: 480px) {
+  .ev-postevent__fields { flex-direction: column; }
+}
