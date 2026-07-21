@@ -611,25 +611,64 @@ export class SupabaseDataStore {
 
   async deleteEvent(id) {
     this._assertReady();
+    // SF-B fix (Frederick's v3 checkpoint, his sharpest catch): the old code
+    // called delete_event FIRST, then listEventAttachments(id) SECOND. But
+    // delete_event's own FK cascade (0001_init.sql) removes the
+    // event_attachments METADATA rows as part of the SAME statement, so by
+    // the time listEventAttachments ran, it always returned [] and the
+    // Storage removal was never reached at all (failure 1). And even if it
+    // had run, it reconstructed the object key as
+    // `${workspaceId}/${id}/${attachmentRowId}`, which never matched the
+    // REAL server-minted key event-attachment-upload writes
+    // (`${workspaceId}/${eventId}/${crypto.randomUUID()}.${extension}`,
+    // event-attachment-upload/index.ts:117-118): the attachment row's own
+    // id is not its stored filename (failure 2). Both together meant every
+    // Supabase-mode event delete silently orphaned its flyer bytes forever.
+    //
+    // Fix: capture the REAL storage_path off each attachment row BEFORE
+    // calling delete_event (read directly off the table row, not through
+    // attachmentRowToAttachment, which intentionally drops storage_path
+    // from the public Attachment shape), so the keys removed below are the
+    // exact ones the upload function wrote, and the read happens while the
+    // metadata rows still exist.
+    const rows = await this._client.selectFrom("event_attachments", {
+      match: { workspace_id: this._workspaceId, event_id: id },
+    });
+    const paths = (rows || []).map((r) => r.storage_path).filter(Boolean);
+
     await this._rpc("delete_event", { target_workspace_id: this._workspaceId, target_event_id: id });
+
     // SF13's other half: the RPC cannot remove the Storage bucket objects
     // (SQL has no Storage API access, per Hubert's own SQL comment). This
     // adapter completes that half for real, using this session's own token
     // (no service-role key needed: the bucket's per-user policy already
     // scopes deletes to files under this workspace's own folder prefix).
-    try {
-      const attachments = await this.listEventAttachments(id);
-      if (attachments.length) {
-        await this._client.storage.remove(
-          "event-attachments",
-          attachments.map((a) => `${this._workspaceId}/${id}/${a.id}`)
+    if (paths.length) {
+      try {
+        await this._client.storage.remove("event-attachments", paths);
+      } catch (err) {
+        // N-a fix: the event's METADATA delete already succeeded (the user
+        // got what they asked for), so a Storage cleanup failure here must
+        // not fail the whole operation, but it must not be silently
+        // swallowed either. The bytes are leaked-but-inaccessible (private
+        // bucket, RLS-scoped to this workspace's own folder, so this is not
+        // a cross-tenant leak), reapable later IF someone is watching for
+        // this signal. Logged with enough detail to reap, and broadcast on
+        // the store's own pub-sub so a future ops/UI surface can listen
+        // without this adapter needing to know who, if anyone, is
+        // listening yet.
+        console.error(
+          "[SupabaseDataStore] deleteEvent: Storage cleanup failed, orphaned object(s) remain",
+          { workspaceId: this._workspaceId, eventId: id, paths, error: err?.message || String(err) }
         );
+        this._notify({
+          type: "storageCleanupFailed",
+          op: "deleteEvent",
+          eventId: id,
+          paths,
+          error: err?.message || String(err),
+        });
       }
-    } catch {
-      // Metadata is already gone (delete_event's cascade removed the rows);
-      // a Storage cleanup failure here is a leaked-but-inaccessible orphan
-      // file, not a data-integrity problem for the signed-in user. Named in
-      // the integration report rather than silently swallowed forever.
     }
     this._notify({ type: "events" });
   }
@@ -684,8 +723,20 @@ export class SupabaseDataStore {
     if (storagePath) {
       try {
         await this._client.storage.remove("event-attachments", storagePath);
-      } catch {
-        // Same orphan-file honesty note as deleteEvent above.
+      } catch (err) {
+        // N-a fix: same orphan-file honesty note as deleteEvent above,
+        // surfaced instead of a silent empty catch.
+        console.error(
+          "[SupabaseDataStore] deleteEventAttachment: Storage cleanup failed, orphaned object remains",
+          { workspaceId: this._workspaceId, attachmentId: id, storagePath, error: err?.message || String(err) }
+        );
+        this._notify({
+          type: "storageCleanupFailed",
+          op: "deleteEventAttachment",
+          attachmentId: id,
+          paths: [storagePath],
+          error: err?.message || String(err),
+        });
       }
     }
     this._notify({ type: "events" });

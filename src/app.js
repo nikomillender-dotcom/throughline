@@ -341,11 +341,41 @@ async function refreshSettingsAndChip() {
 async function boot() {
   const bootEl = document.getElementById("boot-state");
 
-  // The DataStore hydrates local-first, REGARDLESS of auth state: this
-  // device's local cache is what the migration check diffs against the
-  // instant a session appears, and the v2.1-shipped local mode never
-  // depended on auth in the first place.
-  await store.init();
+  // SF-C fix, the ordering half (found while fixing session persistence,
+  // not previously named): SupabaseDataStore.init() reads THIS ACCOUNT's
+  // own workspace_members row (RLS-scoped to auth.uid()), so unlike local
+  // mode it has nothing to authenticate with until a session exists.
+  // Calling it before a session is resolved throws unconditionally (there
+  // is no local cache for this adapter to hydrate ahead of auth); since
+  // boot() had no session yet on EVERY load before SF-C's persistence fix,
+  // this meant Supabase mode could never even reach the sign-in screen, a
+  // hard boot failure, not the graceful "drop to sign-in" SF-C's own
+  // write-up assumed. Resolved by branching on STORE_MODE: local/http mode
+  // keeps its original unconditional-init behavior byte-for-byte (below);
+  // Supabase mode resolves the session FIRST (this is where the new
+  // restore-from-persisted-refresh-token path runs) and only calls init()
+  // once a session actually came back.
+  if (STORE_MODE === "supabase") {
+    ctx.session = await authStore.getSession();
+    if (ctx.session) {
+      try {
+        await store.init();
+      } catch {
+        // A session GoTrue still considers valid but with no matching
+        // workspace row (should not happen outside a corrupted account)
+        // must not crash boot(); fall back to a clean signed-out state
+        // instead (the honest re-auth UX SF-C asks for).
+        ctx.session = null;
+      }
+    }
+  } else {
+    // The DataStore hydrates local-first, REGARDLESS of auth state: this
+    // device's local cache is what the migration check diffs against the
+    // instant a session appears, and the v2.1-shipped local mode never
+    // depended on auth in the first place.
+    await store.init();
+    ctx.session = await authStore.getSession();
+  }
 
   if (store.hydrateNotice) {
     const notice = document.createElement("div");
@@ -355,7 +385,6 @@ async function boot() {
     document.body.insertBefore(notice, document.body.firstChild);
   }
 
-  ctx.session = await authStore.getSession();
   ctx.settings = ctx.session ? await store.getSettings() : null;
 
   bootEl.remove();
@@ -395,10 +424,48 @@ async function boot() {
   // changes the hash on purpose; see that file's header). Sign-OUT, from
   // any other screen, is UNAFFECTED and still auto-redirects correctly.
   authStore.subscribeAuth(async (account) => {
+    // SELF-CAUGHT (found while building SF-A's own regression test, not
+    // previously named): the currentRoute check below MUST run BEFORE any
+    // `await`, captured at the exact synchronous moment _notify() invoked
+    // this callback. The previous version read parseHash().route LAST,
+    // after this function's own awaits (getSettings(), and now the
+    // supabase init() block); since signIn.js's afterSuccessfulSignIn()
+    // does SEVERAL of its own awaits before it calls ctx.navigate(), the
+    // relative timing of "this callback's awaits finish" vs "navigate()
+    // runs" is NOT guaranteed by the language, it depends on how many
+    // microtask ticks each side happens to take. When this callback's own
+    // awaits resolved AFTER navigate() had already fired (a real,
+    // reproduced ordering, not theoretical: my SF-A regression test's own
+    // listener-count probe caught it), currentRoute read as the ALREADY-
+    // NAVIGATED-TO route (not "signin"/"signup" anymore), so this callback
+    // called dispatch() a SECOND time on top of the hashchange-triggered
+    // one, double-mounting the destination view (two independent `state`
+    // closures, two independent event listeners, for one navigation).
+    // Capturing it synchronously, first thing, makes the skip condition
+    // depend only on the route AT THE MOMENT THE SESSION FLIPPED, exactly
+    // matching the comment's own stated intent, with no race window left.
+    const routeAtNotifyTime = parseHash().route;
     ctx.session = account;
-    ctx.settings = account ? await store.getSettings() : null;
-    const currentRoute = parseHash().route;
-    if (currentRoute === "signin" || currentRoute === "signup") return;
+    if (account && STORE_MODE === "supabase" && !store.initialized) {
+      // SF-C's other half: a session that arrives from a FRESH sign-in
+      // (never went through boot()'s restore path, e.g. this is the very
+      // first sign-in of the page load) still needs init() run once before
+      // any store method is callable (init() resolves this account's own
+      // workspace_members row). Cheap to call again later: init() caches
+      // its own in-flight/resolved promise, so this is a genuine no-op on
+      // every subsequent session change once it has already run.
+      try {
+        await store.init();
+      } catch {
+        // A session GoTrue considers valid but with no matching workspace
+        // row must not wedge the UI with ctx.session set over an
+        // uninitialized store; fail back to signed-out instead.
+        ctx.session = null;
+        await authStore.signOut().catch(() => {});
+      }
+    }
+    ctx.settings = ctx.session ? await store.getSettings() : null;
+    if (routeAtNotifyTime === "signin" || routeAtNotifyTime === "signup") return;
     dispatch();
   });
 

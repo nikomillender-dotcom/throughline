@@ -24,6 +24,12 @@
 // actually uses (rpc, table select/insert/update, auth password flows,
 // storage upload/sign/remove, functions.invoke) are complete.
 
+// SF-C fix (Frederick's v3 checkpoint): the persisted-session key. Named
+// with the same "throughline:v3:" convention MockAuthStore already uses
+// (mockAuthStore.js's SESSION_KEY/ACCOUNTS_KEY), so both adapters' storage
+// footprints read the same way in devtools.
+const SESSION_STORAGE_KEY = "throughline:v3:supabase-session";
+
 export class SupabaseRestClient {
   /**
    * @param {object} opts
@@ -31,8 +37,15 @@ export class SupabaseRestClient {
    * @param {string} opts.anonKey        The public anon key (sent as apikey + default Authorization)
    * @param {typeof fetch} [opts.fetchImpl]  Injectable transport; defaults to global fetch.
    * @param {(session: object|null) => void} [opts.onSessionChange]
+   * @param {Storage|null} [opts.storage]  Injectable persistence for the
+   *   refresh token (SF-C), same "injectable, not hardcoded" philosophy as
+   *   fetchImpl: defaults to the real browser `localStorage` when present,
+   *   `null` (no persistence, in-memory only, today's pre-fix behavior) in
+   *   any environment without one (e.g. a plain Node test), and a test can
+   *   pass its own Map-backed fake to prove restore-after-reload without a
+   *   real browser.
    */
-  constructor({ url, anonKey, fetchImpl, onSessionChange } = {}) {
+  constructor({ url, anonKey, fetchImpl, onSessionChange, storage } = {}) {
     if (!url) throw new Error("SupabaseRestClient requires a project url.");
     if (!anonKey) throw new Error("SupabaseRestClient requires an anonKey.");
     this._url = url.replace(/\/+$/, "");
@@ -42,6 +55,8 @@ export class SupabaseRestClient {
     this._onSessionChange = onSessionChange || (() => {});
     this._session = null; // { access_token, refresh_token, user } | null
     this._authListeners = new Set();
+    this._storage = storage !== undefined ? storage : (typeof localStorage !== "undefined" ? localStorage : null);
+    this._sessionRestorePromise = null;
   }
 
   // ---- session plumbing ----
@@ -52,8 +67,64 @@ export class SupabaseRestClient {
 
   _setSession(session) {
     this._session = session;
+    this._persistSession(session);
     for (const l of this._authListeners) l(session);
     this._onSessionChange(session);
+  }
+
+  /** SF-C: persists (or clears) only the refresh token, never the short-
+   *  lived access token, matching the "long-lived secret, short-lived
+   *  bearer" split GoTrue itself uses. Best-effort: a Storage exception
+   *  (quota, private-browsing lockdown, disabled storage) degrades to
+   *  today's already-accepted "session lost on reload" behavior, never a
+   *  thrown error out of a sign-in/sign-out call. */
+  _persistSession(session) {
+    if (!this._storage) return;
+    try {
+      if (session?.refresh_token) {
+        this._storage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ refresh_token: session.refresh_token }));
+      } else {
+        this._storage.removeItem(SESSION_STORAGE_KEY);
+      }
+    } catch {
+      /* best-effort persistence, see doc comment above */
+    }
+  }
+
+  /** SF-C: restores a session from a persisted refresh token, the thing an
+   *  in-memory-only `_session` cannot survive a reload. Returns the
+   *  restored session, or null if nothing was persisted OR the refresh
+   *  token is no longer valid (expired, revoked from another device's
+   *  sign-out-everywhere, a rotated project). On a genuinely dead token the
+   *  persisted value is cleared, so this fails ONCE and cleanly (the honest
+   *  re-auth UX the checkpoint asked for), never a retry loop across
+   *  reloads. Concurrent callers share one in-flight attempt. */
+  restoreSession() {
+    if (this._session) return Promise.resolve(this._session);
+    if (!this._sessionRestorePromise) {
+      this._sessionRestorePromise = this._doRestoreSession().finally(() => {
+        this._sessionRestorePromise = null;
+      });
+    }
+    return this._sessionRestorePromise;
+  }
+
+  async _doRestoreSession() {
+    if (!this._storage) return null;
+    let saved;
+    try {
+      const raw = this._storage.getItem(SESSION_STORAGE_KEY);
+      saved = raw ? JSON.parse(raw) : null;
+    } catch {
+      saved = null;
+    }
+    if (!saved?.refresh_token) return null;
+    try {
+      return await this.auth.refreshSession(saved.refresh_token);
+    } catch {
+      this._persistSession(null);
+      return null;
+    }
   }
 
   _authHeader() {
@@ -160,6 +231,21 @@ export class SupabaseRestClient {
     },
 
     getSession: async () => this._session,
+
+    /** SF-C: GoTrue's refresh_token grant. Used by restoreSession() above
+     *  to turn a persisted refresh token back into a live access token
+     *  after a reload; also callable directly if a future caller wants an
+     *  early refresh ahead of access-token expiry (not wired up by
+     *  anything this round, session length is short enough for the trial's
+     *  scope that expiry-driven refresh was not built, named honestly). */
+    refreshSession: async (refreshToken) => {
+      const body = await this._request("/auth/v1/token?grant_type=refresh_token", {
+        method: "POST",
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      this._setSession(body);
+      return body;
+    },
 
     getUser: async () => {
       if (!this._session) return null;

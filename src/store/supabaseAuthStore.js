@@ -41,32 +41,89 @@ function emailToUsername(email) {
  *  F9: signIn's mapping is DELIBERATELY the same "invalid-credentials" code
  *  whether the username does not exist or the password is wrong, matching
  *  GoTrue's own native behavior (it does not distinguish either) and
- *  matching MockAuthStore's parity intent. */
-function mapAuthError(err, context) {
+ *  matching MockAuthStore's parity intent.
+ *
+ *  SF-D fix (Frederick's v3 checkpoint): the prior version picked
+ *  signUp/reset codes by sniffing GoTrue's error MESSAGE TEXT first, which
+ *  is brittle against a wording change on a server this app does not
+ *  control. Hardened to a strict priority order, every branch below:
+ *    1. err.body's own machine-readable field, where WE control the wire
+ *       format (only resetPasswordWithPin: it calls OUR reset-password Edge
+ *       Function, which already returns a stable `code` field, never prose,
+ *       on every deliberate failure).
+ *    2. HTTP STATUS CODE, GoTrue's own documented convention (422 for
+ *       signUp's "already registered", 429 for rate limits everywhere).
+ *    3. Message-text substring matching, LAST, explicitly labeled below as
+ *       the fallback it is: a wording change degrades a specific code to
+ *       "unknown" (a UX miss) rather than mis-mapping to a WRONG specific
+ *       code, and can never happen at all for resetPasswordWithPin since
+ *       tier 1 already resolves it from our own function's stable field.
+ *  F9's enumeration-safety posture is unchanged by this hardening: signIn
+ *  still returns the SAME "invalid-credentials" code for every failure
+ *  path except a real 429, so no wording OR status change anywhere in
+ *  GoTrue can turn signIn into an oracle. */
+// Exported (only) for direct unit testing (verification/
+// verify_v3_fix_round_seam.mjs's SF-D regression tests): a pure function of
+// (err, context), cheapest and most precise to test directly against
+// constructed err shapes rather than only indirectly through a full HTTP
+// round trip. Not part of the AuthStore's own public contract surface.
+export function mapAuthError(err, context) {
   const status = err?.status;
   const msg = String(err?.message || err?.body?.msg || "").toLowerCase();
 
   if (context === "signUp") {
-    if (status === 422 || msg.includes("already registered") || msg.includes("already exists")) {
-      return "username-taken";
+    if (status === 429) return "rate-limited"; // checked first: unambiguous, never confused with anything else
+    if (status === 422) return "username-taken"; // GoTrue's real status for signUp's "already registered"
+    if (status === 400) {
+      // 400 covers several signUp validation failures and GoTrue does not
+      // give weak-password its own distinct status; message text is the
+      // fallback WITHIN this bucket only, never checked before status.
+      if (msg.includes("password") && (msg.includes("weak") || msg.includes("short") || msg.includes("least") || msg.includes("character"))) {
+        return "weak-password";
+      }
     }
-    if (msg.includes("password") && (msg.includes("weak") || msg.includes("short") || msg.includes("least"))) {
-      return "weak-password";
-    }
-    if (status === 429 || msg.includes("rate limit")) return "rate-limited";
+    // Last-resort, labeled fallback for a self-hosted/older GoTrue that
+    // uses a different status than 422/400 for these same failures.
+    if (msg.includes("already registered") || msg.includes("already exists")) return "username-taken";
+    if (msg.includes("rate limit")) return "rate-limited";
     return "unknown";
   }
   if (context === "signIn") {
-    if (status === 429 || msg.includes("rate limit")) return "rate-limited";
+    if (status === 429) return "rate-limited";
+    // F9: every other status or message maps to the SAME code, on purpose.
     // GoTrue returns 400 "Invalid login credentials" uniformly for both a
     // wrong username and a wrong password: this IS F9's enumeration-safety
-    // property, provided by the real server, not simulated here.
+    // property, provided by the real server, not simulated here. No further
+    // status/message branching belongs in this branch, ever.
     return "invalid-credentials";
   }
   if (context === "resetPasswordWithPin") {
-    if (status === 429 || msg.includes("rate")) return "rate-limited";
-    if (msg.includes("pin")) return "invalid-pin";
+    // Tier 1: our OWN reset-password Edge Function (backend/supabase/
+    // functions/reset-password/index.ts) already returns a machine-readable
+    // `code` field ("rate-limited" | "weak-password" | "invalid-pin") on
+    // every deliberate failure. Its non-2xx responses (429/422/401) land
+    // HERE (in the catch, via SupabaseRestClient._request's throw-on-non-ok),
+    // not in the { ok: false } branch resetPasswordWithPin's try block
+    // checks for, since a non-2xx body never resolves as a success value;
+    // err.body is still the function's real parsed JSON, so its `code`
+    // field is the most authoritative signal available, and it can never
+    // drift out of sync with this mapping without a change to this same
+    // repo in the same commit.
+    const bodyCode = err?.body?.code;
+    if (bodyCode === "rate-limited" || bodyCode === "weak-password" || bodyCode === "invalid-pin") {
+      return bodyCode;
+    }
+    // Tier 2: status code, matching the function's own documented choices,
+    // for the rare case the body did not parse as the expected JSON shape.
+    if (status === 429) return "rate-limited";
+    if (status === 422) return "weak-password";
+    if (status === 401) return "invalid-pin";
+    // Tier 3: labeled message-text fallback, only for a transport-level
+    // failure this function never deliberately returns (e.g. a gateway
+    // timeout whose body is plain text, not our JSON shape).
+    if (msg.includes("rate")) return "rate-limited";
     if (msg.includes("password")) return "weak-password";
+    if (msg.includes("pin")) return "invalid-pin";
     return "invalid-pin";
   }
   return "unknown";
@@ -96,14 +153,17 @@ export class SupabaseAuthStore {
   }
 
   async getSession() {
-    const session = await this._client.auth.getSession();
+    // SF-C fix (Frederick's v3 checkpoint): first check the in-memory
+    // session (the common case, already-signed-in-this-page-load); if that
+    // is empty (the reload case this fix targets), fall through to the
+    // REST client's own persisted-refresh-token restore. A dead/expired
+    // refresh token resolves to null here too (the client already clears
+    // the dead value itself), which is the honest re-auth UX: the caller
+    // sees "no session," same shape as a true first-time visit, never a
+    // thrown error out of this method.
+    let session = await this._client.auth.getSession();
+    if (!session) session = await this._client.restoreSession();
     if (!session) return null;
-    // The REST client's in-memory session survives only this page load; a
-    // real deploy needs a persisted refresh token to restore a session
-    // after reload. This adapter does not yet implement that persistence
-    // (see the integration report's "not built this round" list); getSession
-    // here reflects only the CURRENT in-memory session, matching what a
-    // fresh page load would see before any restore logic exists.
     return this._sessionToAccount(session);
   }
 
@@ -161,6 +221,16 @@ export class SupabaseAuthStore {
     // other-device session revocation in one trusted call. This client never
     // sees or needs a service-role key.
     try {
+      // Found while hardening SF-D: reset-password's real non-2xx responses
+      // (429/422/401, see the Edge Function's own status choices) throw
+      // inside functions.invoke -> _request (any non-2xx status is not
+      // res.ok), landing in the catch below, NOT this `result?.ok === false`
+      // branch. That branch is genuine belt-and-suspenders for a future
+      // version of the function that chooses to signal failure with a 200
+      // status instead (a legitimate alternative REST design), not dead
+      // code to delete; today's actual function never takes it, and
+      // mapAuthError's own tier-1 check (err.body.code) is what actually
+      // resolves every current failure correctly.
       const result = await this._client.functions.invoke("reset-password", {
         body: { username, pin, newPassword },
       });

@@ -172,8 +172,14 @@ function toParamValue(v) {
  *  (from harness.createTestDb()). `identities` is a Map<token, userId> the
  *  test file populates as it signs users up, so the shim can resolve
  *  "who is calling" from the Authorization header exactly like a real
- *  PostgREST deployment resolves it from a real JWT. */
-export function makeSeamFetch(db, { identities, passwords, anonKey }) {
+ *  PostgREST deployment resolves it from a real JWT. `storageObjects` is a
+ *  Map<"bucket/path", true> standing in for the private Storage bucket
+ *  (SF-B/SF-C regression coverage): no real bytes, no real bucket policy
+ *  enforcement (same honesty line as everything else this shim fakes, per
+ *  the file header), just enough to prove upload/remove/sign call the
+ *  RIGHT keys. Callers that don't need Storage (most existing tests) can
+ *  omit it; a fresh Map is created per call so they never share state. */
+export function makeSeamFetch(db, { identities, passwords, anonKey, storageObjects = new Map() }) {
   async function currentUserId(headers) {
     const auth = headers.Authorization || headers.authorization || "";
     const token = auth.replace(/^Bearer\s+/i, "");
@@ -271,6 +277,22 @@ export function makeSeamFetch(db, { identities, passwords, anonKey }) {
       return jsonResponse(200, sessionShape(userId, u2));
     }
 
+    // ---- /auth/v1/token?grant_type=refresh_token (SF-C) ----
+    if (u.pathname === "/auth/v1/token" && method === "POST" && u.searchParams.get("grant_type") === "refresh_token") {
+      await asService(db);
+      // sessionShape below mints refresh_token as `refresh-${userId}`, a
+      // shim-only convention (see sessionShape's own comment); a real
+      // GoTrue token is opaque, but this shim needs no more than "resolve
+      // back to the right user" to prove the CALLER's restore logic works.
+      const refreshToken = body?.refresh_token || "";
+      const userId = refreshToken.startsWith("refresh-") ? refreshToken.slice("refresh-".length) : null;
+      const userRow = userId ? await db.query(`select * from auth.users where id = $1`, [userId]) : { rows: [] };
+      const u2 = userRow.rows[0];
+      if (!u2) return jsonResponse(400, { message: "Invalid Refresh Token" });
+      identities.set(u2.id, u2.id);
+      return jsonResponse(200, sessionShape(u2.id, u2));
+    }
+
     // ---- /auth/v1/token?grant_type=password ----
     if (u.pathname === "/auth/v1/token" && method === "POST") {
       await asService(db);
@@ -287,6 +309,35 @@ export function makeSeamFetch(db, { identities, passwords, anonKey }) {
     // ---- /auth/v1/logout ----
     if (u.pathname.startsWith("/auth/v1/logout")) {
       return jsonResponse(204, null);
+    }
+
+    // ---- Storage (SF-B regression coverage): sign, upload, remove.
+    // Checked in this order because sign/{bucket}/{path} and
+    // {bucket}/{path} both start with "/storage/v1/object/" and are both
+    // POST; the more specific "sign" path must be matched first. ----
+    if (u.pathname.startsWith("/storage/v1/object/sign/") && method === "POST") {
+      const rest = u.pathname.slice("/storage/v1/object/sign/".length);
+      const slash = rest.indexOf("/");
+      const bucket = rest.slice(0, slash);
+      const path = decodeURIComponent(rest.slice(slash + 1));
+      if (!storageObjects.has(`${bucket}/${path}`)) return jsonResponse(400, { message: "Object not found" });
+      return jsonResponse(200, { signedURL: `/object/sign/${bucket}/${encodeURIComponent(path)}?token=seam-fake-token` });
+    }
+    if (u.pathname.startsWith("/storage/v1/object/") && method === "POST") {
+      const rest = u.pathname.slice("/storage/v1/object/".length);
+      const slash = rest.indexOf("/");
+      const bucket = rest.slice(0, slash);
+      const path = decodeURIComponent(rest.slice(slash + 1));
+      storageObjects.set(`${bucket}/${path}`, true);
+      return jsonResponse(200, { Key: `${bucket}/${path}` });
+    }
+    if (u.pathname.startsWith("/storage/v1/object/") && method === "DELETE") {
+      const bucket = u.pathname.slice("/storage/v1/object/".length);
+      const removed = [];
+      for (const p of body?.prefixes || []) {
+        if (storageObjects.delete(`${bucket}/${p}`)) removed.push(p);
+      }
+      return jsonResponse(200, removed.map((p) => ({ name: p })));
     }
 
     // ---- /functions/v1/reset-password (simulated inline, no Deno) ----
