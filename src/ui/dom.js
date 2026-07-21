@@ -22,6 +22,28 @@ export function prefersReducedMotion() {
   return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+// v3 (frontend-spec-v3.md section 5): the ONE desktop-breakpoint check every
+// view/component reads, so the literal 960px value lives in exactly one
+// place (matches --desktop-breakpoint in tokens.css). app.js also attaches
+// a matchMedia change listener using this SAME query and re-dispatches the
+// current route when it flips, so a live window resize across the
+// breakpoint reflows correctly, not just a fresh boot at a given width.
+const DESKTOP_MQ = "(min-width: 960px)";
+export function isDesktopWidth() {
+  return Boolean(window.matchMedia && window.matchMedia(DESKTOP_MQ).matches);
+}
+export function watchDesktopBreakpoint(onChange) {
+  if (!window.matchMedia) return () => {};
+  const mq = window.matchMedia(DESKTOP_MQ);
+  const handler = () => onChange(mq.matches);
+  if (mq.addEventListener) mq.addEventListener("change", handler);
+  else mq.addListener(handler); // older Safari fallback
+  return () => {
+    if (mq.removeEventListener) mq.removeEventListener("change", handler);
+    else mq.removeListener(handler);
+  };
+}
+
 /**
  * Fade-and-collapse a list item out, then call onDone. Instant, no animation,
  * under prefers-reduced-motion (frontend-spec.md section 3.5).

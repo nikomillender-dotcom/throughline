@@ -23,6 +23,21 @@ function localDateStr(d = new Date()) {
   await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle0" });
+
+  // v3 auth screens (phone), for the visual-quality pass.
+  await page.waitForSelector("#si-username");
+  await page.screenshot({ path: path.join(OUT, "viewport-00a-signin.png") });
+  await page.click('a[href="#/signup"]');
+  await page.waitForSelector("#signup-form");
+  await page.screenshot({ path: path.join(OUT, "viewport-00b-signup.png") });
+  await page.type("#su-username", "shots" + Date.now());
+  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.evaluate(() => document.getElementById("signup-submit")?.click());
+  await page.waitForSelector(".pindisp", { timeout: 5000 });
+  await page.screenshot({ path: path.join(OUT, "viewport-00c-pin-vault.png") }); // the flagship screen
+  await page.click("#pin-confirm-checkbox");
+  await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
+  await page.waitForSelector("#ob-skip", { timeout: 5000 });
   await page.click("#ob-skip");
   await page.waitForFunction(() => location.hash === "#/today");
   await page.screenshot({ path: path.join(OUT, "viewport-01-today-empty.png") });
@@ -68,7 +83,47 @@ function localDateStr(d = new Date()) {
 
   await page.goto(BASE + "/index.html#/log", { waitUntil: "networkidle0" });
   await page.waitForSelector(".log-row");
-  await page.screenshot({ path: path.join(OUT, "viewport-06-log.png") });
+  await page.screenshot({ path: path.join(OUT, "viewport-06-archive.png") });
+
+  // v3: an event, for the Events card + attachments + post-event counts shots.
+  await page.goto(BASE + "/index.html#/events/new", { waitUntil: "networkidle0" });
+  await page.waitForSelector("#event-form");
+  await page.type("#ev-name", "Visual Grading Career Day");
+  await page.evaluate(() => { document.getElementById("ev-date").value = "2026-01-01"; });
+  await page.click('input[name="ev-prong"][value="school"]');
+  await page.click('input[name="ev-prong"][value="employer"]');
+  await page.evaluate(() => document.querySelector("#event-form button[type=submit]")?.click());
+  await page.waitForFunction(() => /^#\/events\/[^/]+$/.test(location.hash) && location.hash !== "#/events/new");
+  await page.waitForSelector(".ev-postevent");
+  await page.screenshot({ path: path.join(OUT, "viewport-07-event-card.png") });
+
+  await page.goto(BASE + "/index.html#/events", { waitUntil: "networkidle0" });
+  await page.screenshot({ path: path.join(OUT, "viewport-08-events-list.png") });
+
+  await page.goto(BASE + "/index.html#/settings/recovery-pin", { waitUntil: "networkidle0" });
+  await page.screenshot({ path: path.join(OUT, "viewport-09-recovery-pin-settings.png") });
+
+  // ---- Desktop shots (the rail nav, contextual button, master-detail) ----
+  await page.setViewport({ width: 1280, height: 900 });
+  await page.goto(BASE + "/index.html#/today", { waitUntil: "networkidle0" });
+  await new Promise((r) => setTimeout(r, 200));
+  await page.screenshot({ path: path.join(OUT, "desktop-01-today.png") });
+
+  await page.goto(BASE + `/index.html#/partners/${contactId}`, { waitUntil: "networkidle0" });
+  await new Promise((r) => setTimeout(r, 200));
+  await page.screenshot({ path: path.join(OUT, "desktop-02b-partner-card-richer.png") });
+
+  await page.goto(BASE + "/index.html#/partners", { waitUntil: "networkidle0" });
+  await new Promise((r) => setTimeout(r, 200));
+  await page.screenshot({ path: path.join(OUT, "desktop-02-partners-masterdetail.png") });
+
+  await page.goto(BASE + "/index.html#/events", { waitUntil: "networkidle0" });
+  await new Promise((r) => setTimeout(r, 200));
+  await page.screenshot({ path: path.join(OUT, "desktop-03-events.png") });
+
+  await page.goto(BASE + "/index.html#/settings/account", { waitUntil: "networkidle0" });
+  await new Promise((r) => setTimeout(r, 200));
+  await page.screenshot({ path: path.join(OUT, "desktop-04-settings-account.png") });
 
   await browser.close();
 })();

@@ -156,7 +156,7 @@ export function defaultCadenceDefaults() {
 
 export function defaultSettings() {
   return {
-    schemaVersion: 3, // v2.1
+    schemaVersion: 4, // v3 (contract.v3.js: StoreFile.schemaVersion 3 -> 4)
     // v2: userName replaces currentUser (Assignee -> free text, 1..8 code points).
     userName: "You",
     lastBackupAt: null,
@@ -195,6 +195,86 @@ export function emptyContactDraft(overrides = {}) {
     cadenceOverrideDays: null,
     icsSequence: 0,
     calendarDirty: false,
+    ...overrides,
+  };
+}
+
+// ---- v3 (contract.v3.js): ThroughlineEvent ----
+// Reuses PRONGS (unchanged enum, now multi-valued on events).
+export const EVENT_ATTACHMENT_MIME_ALLOWLIST = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+];
+export const EVENT_ATTACHMENT_MAX_BYTES = 10485760; // 10 MB, F12
+export const EVENT_ATTACHMENT_MAX_COUNT = 10; // per event, F12 UX guardrail
+
+const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
+export function isValidTimeStr(s) {
+  return typeof s === "string" && TIME_RE.test(s);
+}
+
+/**
+ * Validate a ThroughlineEvent-shaped object against the v3 contract closed
+ * enums and INV-4/5/10/11. Returns an array of human-readable problems;
+ * empty array means valid. Mirrors validateContact/validateActivity's shape
+ * so callers can handle both the same way.
+ */
+export function validateEvent(e) {
+  const problems = [];
+  if (!e || typeof e !== "object") return ["not an object"];
+  if (typeof e.name !== "string" || e.name.length < 1 || e.name.length > 120) {
+    problems.push("event name must be 1 to 120 characters");
+  }
+  if (!isValidDateStr(e.eventDate)) problems.push("event date must be YYYY-MM-DD");
+  if (e.eventTime != null && e.eventTime !== "" && !isValidTimeStr(e.eventTime)) {
+    problems.push("event time must be HH:MM (24-hour) or empty");
+  }
+  if (!Array.isArray(e.prongs) || e.prongs.length < 1 || e.prongs.length > 3) {
+    problems.push("choose 1 to 3 prongs for this event");
+  } else if (e.prongs.some((p) => !PRONGS.includes(p))) {
+    problems.push(`each prong must be one of ${PRONGS.join(", ")}`);
+  }
+  if (!Array.isArray(e.includedPartnerIds) || e.includedPartnerIds.some((id) => typeof id !== "string")) {
+    problems.push("includedPartnerIds must be an array of partner ids");
+  }
+  if (!Array.isArray(e.attendeePartnerIds) || e.attendeePartnerIds.some((id) => typeof id !== "string")) {
+    problems.push("attendeePartnerIds must be an array of partner ids");
+  }
+  if (typeof e.attendeeNames !== "string") problems.push("attendeeNames must be text");
+  if (!Array.isArray(e.reminderLeadsMinutes) || e.reminderLeadsMinutes.some((n) => typeof n !== "number" || n < 0)) {
+    problems.push("reminderLeadsMinutes must be an array of non-negative numbers");
+  }
+  if (e.attendedCount != null && (typeof e.attendedCount !== "number" || e.attendedCount < 0)) {
+    problems.push("people attended must be zero or more");
+  }
+  if (e.youngAdultCount != null && (typeof e.youngAdultCount !== "number" || e.youngAdultCount < 0)) {
+    problems.push("young adults attended must be zero or more");
+  }
+  // INV-10: when BOTH are set, youngAdultCount <= attendedCount.
+  if (e.attendedCount != null && e.youngAdultCount != null && e.youngAdultCount > e.attendedCount) {
+    problems.push("young adults attended cannot be more than the total who attended");
+  }
+  if (typeof e.notes !== "string") problems.push("notes must be text");
+  return problems;
+}
+
+export function emptyEventDraft(overrides = {}) {
+  return {
+    id: undefined,
+    name: "",
+    eventDate: "",
+    eventTime: null,
+    prongs: [],
+    includedPartnerIds: [],
+    attendeePartnerIds: [],
+    attendeeNames: "",
+    reminderLeadsMinutes: [],
+    attendedCount: null,
+    youngAdultCount: null,
+    notes: "",
     ...overrides,
   };
 }

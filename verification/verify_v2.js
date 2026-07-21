@@ -7,6 +7,7 @@
 const puppeteer = require("puppeteer-core");
 const fs = require("fs");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
@@ -44,10 +45,14 @@ async function freshPage(browser) {
   return page;
 }
 
+// v3: signed-out renders ONLY the auth screens now (contract.v3.js), so
+// "clear and boot" means "clear, sign up a throwaway account, and land
+// past onboarding" rather than just a fresh local store. bootSignedIn
+// (shared with the other legacy suites) already skips onboarding when
+// present, so skipOnboarding below is now a redundant, harmless no-op
+// safety net for any call site that still invokes it directly.
 async function clearAndBoot(page) {
-  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
-  await page.evaluate(() => localStorage.clear());
-  await page.reload({ waitUntil: "networkidle0" });
+  await bootSignedIn(page, BASE, "v2suite");
   await page.waitForSelector("#app-root:not([style*='display: none'])", { timeout: 8000 });
 }
 
@@ -175,11 +180,14 @@ async function testMigration(browser) {
 
   check("pre-migration snapshot was written", result.premigration !== null);
   check("pre-migration snapshot preserves the ORIGINAL schemaVersion 1 shape", result.premigration?.schemaVersion === 1);
-  // v2.1: the client migration chain now runs 1->2->3 in one boot (section
-  // 13), so a v1 seed lands on schemaVersion 3, not 2. Keeping this
-  // literal current rather than re-litigating the supersession every run.
-  check("store schemaVersion is now 3 (chained through v2.1's 2->3 pass)", result.store?.schemaVersion === 3);
-  check("settings.schemaVersion is now 3", result.store?.settings?.schemaVersion === 3);
+  // v3: the client migration chain now runs 1->2->3->4 in one boot
+  // (frontend-spec-v3.md section 2, migrate3to4), so a v1 seed lands on
+  // schemaVersion 4, not 3. Bumped from the v2.1-era literal "3" for the
+  // same reason that literal was itself bumped from "2": keep this current
+  // rather than re-litigating the supersession every round.
+  check("store schemaVersion is now 4 (chained through v3's 3->4 pass)", result.store?.schemaVersion === 4);
+  check("settings.schemaVersion is now 4", result.store?.settings?.schemaVersion === 4);
+  check("store gained an empty events[] array (v3 migrate3to4)", Array.isArray(result.store?.events) && result.store.events.length === 0);
   check("settings.userName seeded from currentUser (lokeya -> Lokeya)", result.store?.settings?.userName === "Lokeya");
   check("settings.currentUser removed", result.store?.settings?.currentUser === undefined);
 
@@ -469,13 +477,14 @@ async function testOfflineInstall(browser) {
     return { regCount: regs.length, cacheNames };
   });
   check("a service worker registration exists", swInfo.regCount > 0);
-  // v2.1: bumped again to v4 (section 14); keeping this suite's literal
-  // current rather than re-litigating the v2->v2.1 supersession every run.
-  check("CACHE_NAME is bumped to throughline-shell-v4", swInfo.cacheNames.includes("throughline-shell-v4"));
-  check("the stale v3 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v3"));
+  // v3: bumped again to v5 (frontend-spec-v3.md section 11); keeping this
+  // suite's literal current rather than re-litigating the v2.1->v3
+  // supersession every run (same pattern as the v1->v2.1 bump before it).
+  check("CACHE_NAME is bumped to throughline-shell-v5", swInfo.cacheNames.includes("throughline-shell-v5"));
+  check("the stale v4 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v4"));
 
   const cachedFiles = await page.evaluate(async () => {
-    const cache = await caches.open("throughline-shell-v4");
+    const cache = await caches.open("throughline-shell-v5");
     const keys = await cache.keys();
     return keys.map((k) => new URL(k.url).pathname);
   });
@@ -488,6 +497,9 @@ async function testOfflineInstall(browser) {
     "/src/store/migrate.js",
     "/src/ui/views/settings/landing.js",
     "/src/ui/views/settings/name.js",
+    "/src/ui/views/events.js",
+    "/src/ui/views/auth/signIn.js",
+    "/src/store/mockAuthStore.js",
   ];
   for (const f of mustHave) {
     check(`shell cache includes ${f}`, cachedFiles.some((c) => c.endsWith(f)));

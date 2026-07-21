@@ -30,8 +30,8 @@ export async function mount(main, ctx) {
   const state = { quarter: "all", prong: "all", preEts: "all", showArchived: false };
 
   main.innerHTML = `
-    <h1>Log</h1>
-    <p class="meta">This is a record of what happened. There is no report or summary here yet, just the history for later.</p>
+    <h1>${escapeHtml(COPY.archiveHeading)}</h1>
+    <p class="meta">${escapeHtml(COPY.archiveIntro)}</p>
 
     <div class="btn-row" style="margin-bottom: var(--sp-3)">
       <button class="btn btn--primary" id="log-activity-btn">${icons.plus()}${escapeHtml(COPY.logActivity)}</button>

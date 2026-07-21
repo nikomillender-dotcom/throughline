@@ -1,7 +1,7 @@
 import { COPY } from "../copy.js";
 import { PRONG_META } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
-import { escapeHtml, collapseAndRemove } from "../dom.js";
+import { escapeHtml, collapseAndRemove, isDesktopWidth } from "../dom.js";
 import { todayStr, formatDisplayDate, addDays, daysBetween, isBefore } from "../../store/dateUtil.js";
 import { advanceOnTouch } from "../../store/cadence.js";
 import { DROP_REASONS } from "../constants.js";
@@ -34,24 +34,75 @@ export async function mount(main, ctx, params, opts = {}) {
   const dueList = allActive.filter((c) => c.nextFollowUpDate <= today);
   const comingUp = allActive.filter((c) => c.nextFollowUpDate > today).slice(0, 3);
   const overdueCount = dueList.filter((c) => isBefore(c.nextFollowUpDate, today)).length;
-  const staleCalendar = allActive.filter((c) => c.calendarDirty);
+  // v3 (frontend-spec-v3.md section 2.5/5.3): "The old stale-calendar
+  // re-export nudge is GONE (the live feed replaces it)." Removed on
+  // purpose; calendarDirty/icsSequence still exist on the record for the
+  // one-tap .ics download (section 2.5, unchanged), just no longer nag here.
 
   const backupDays = settings.lastBackupAt
     ? Math.floor((Date.now() - new Date(settings.lastBackupAt).getTime()) / 86400000)
     : null;
   const showBackupNag = backupDays === null || backupDays > 7;
 
+  // v3 (section 5.3): the desktop-only events strip + right context rail.
+  // Phone stays exactly as shipped (section 8 names no Today change there);
+  // gated by isDesktopWidth() so mobile markup and behavior are untouched.
+  const desktop = isDesktopWidth();
+  let upcomingEvents = [];
+  if (desktop) {
+    const allEvents = await ctx.store.listEvents();
+    const nowMs = Date.now();
+    upcomingEvents = allEvents
+      .filter((e) => e.eventDate >= today || (nowMs - new Date(e.createdAt).getTime()) < 48 * 3600 * 1000)
+      .sort((a, b) => (a.eventDate < b.eventDate ? -1 : 1))
+      .slice(0, 5)
+      .map((e) => ({ ...e, isNew: (nowMs - new Date(e.createdAt).getTime()) < 48 * 3600 * 1000 }));
+  }
+  const syncStatusForRail = desktop ? await ctx.store.getSyncStatus() : null;
+
   main.innerHTML = `
-    <h1 class="visually-hidden">Today</h1>
-    <p class="greeting">${escapeHtml(COPY.todayGreeting(currentUserName))}</p>
-    <p class="hero-due" id="due-hero">${escapeHtml(COPY.dueSummary(dueList.length, overdueCount))}</p>
+    <div class="${desktop ? "today-grid" : ""}">
+      <div class="today-grid__main">
+        <h1 class="visually-hidden">Today</h1>
+        <p class="greeting">${escapeHtml(COPY.todayGreeting(currentUserName))}</p>
+        <p class="hero-due" id="due-hero">${escapeHtml(COPY.dueSummary(dueList.length, overdueCount))}</p>
 
-    <div id="nudges"></div>
+        ${desktop && upcomingEvents.length ? eventsStripHTML(upcomingEvents) : ""}
 
-    ${dueList.length === 0 ? emptyStateHTML() : `<ul class="triage-queue" id="triage-queue"></ul>`}
+        <div id="nudges"></div>
 
-    ${comingUp.length && dueList.length > 0 ? comingUpHTML(comingUp) : ""}
+        ${dueList.length === 0 ? emptyStateHTML() : `<ul class="triage-queue" id="triage-queue"></ul>`}
+
+        ${!desktop && comingUp.length && dueList.length > 0 ? comingUpHTML(comingUp) : ""}
+      </div>
+      ${desktop ? `<aside class="today-grid__aside" aria-label="Coming up">${asideHTML(comingUp, upcomingEvents, syncStatusForRail, showBackupNag)}</aside>` : ""}
+    </div>
   `;
+
+  function eventsStripHTML(events) {
+    return `
+      <div class="evstrip">
+        <p class="evstrip__eyebrow">Events, new and coming up</p>
+        ${events.map((e) => `
+          <div class="evstrip__row">
+            <a href="#/events/${e.id}"><b>${escapeHtml(e.name)}</b></a>
+            ${e.isNew ? `<span class="pill pill--new">New</span>` : ""}
+            <span class="meta">${e.eventDate >= today ? escapeHtml(formatDisplayDate(e.eventDate)) : "planning"}</span>
+          </div>`).join("")}
+      </div>`;
+  }
+
+  function asideHTML(comingUpList, events, syncStatus, showBackup) {
+    const items = [
+      ...comingUpList.map((c) => `${escapeHtml(formatDisplayDate(c.nextFollowUpDate))}: ${escapeHtml(c.org)}`),
+      ...events.filter((e) => e.eventDate >= today).slice(0, 3).map((e) => `${escapeHtml(formatDisplayDate(e.eventDate))}: ${escapeHtml(e.name)}`),
+    ];
+    return `
+      <div class="ctxbox"><p class="ctxbox__t">Coming up</p>${items.length ? `<p class="meta">${items.join("<br>")}</p>` : `<p class="meta">Nothing on the horizon yet.</p>`}</div>
+      ${showBackup ? `<div class="ctxbox"><p class="ctxbox__t">Backup</p><p class="meta">Grab an extra copy this week?</p><a class="btn btn--tonal btn--small" href="#/settings/backup">Download</a></div>` : ""}
+      <div class="ctxbox"><p class="ctxbox__t">This device</p><p class="meta">${syncStatus ? escapeHtml(syncStatus.state === "synced" ? COPY.syncedLabel : COPY.syncingLabel) : ""}</p></div>
+    `;
+  }
 
   // Skip the due-summary announcement on the internal remount that follows a
   // triage action clearing the last card: that remount's job is only to show
@@ -102,8 +153,12 @@ export async function mount(main, ctx, params, opts = {}) {
 
   function renderNudges() {
     const wrap = main.querySelector("#nudges");
+    if (!wrap) return; // the desktop aside carries the backup nudge instead (see asideHTML above)
     const parts = [];
-    if (showBackupNag) {
+    // v3: on desktop the right context rail already shows the backup nudge
+    // (asideHTML), so the inline card is phone-only to avoid saying the
+    // same thing twice on one screen.
+    if (showBackupNag && !desktop) {
       parts.push(`
         <div class="nudge-card" id="nudge-backup">
           <p>${escapeHtml(backupDays === null ? COPY.backupStaleNag(null) : COPY.backupStaleNag(backupDays))}</p>
@@ -113,25 +168,13 @@ export async function mount(main, ctx, params, opts = {}) {
           </div>
         </div>`);
     }
-    if (staleCalendar.length > 0) {
-      parts.push(`
-        <div class="nudge-card" id="nudge-calendar">
-          <p>${escapeHtml(COPY.calendarStaleNag(staleCalendar.length))}</p>
-          <div class="btn-row">
-            <button class="btn btn--tonal btn--small" id="nudge-calendar-update">Update calendar</button>
-            <button class="btn btn--ghost btn--small" id="nudge-calendar-later">Later</button>
-          </div>
-        </div>`);
-    }
+    // v3 (section 2.5/5.3): the old stale-calendar re-export nudge is
+    // retired outright (the live feed replaces it), not just moved.
     wrap.innerHTML = parts.join("");
     const laterBtn = main.querySelector("#nudge-backup-later");
     if (laterBtn) laterBtn.addEventListener("click", () => main.querySelector("#nudge-backup").remove());
-    const laterCal = main.querySelector("#nudge-calendar-later");
-    if (laterCal) laterCal.addEventListener("click", () => main.querySelector("#nudge-calendar").remove());
     const exportBtn = main.querySelector("#nudge-backup-export");
-    if (exportBtn) exportBtn.addEventListener("click", () => ctx.navigate("#/more"));
-    const calBtn = main.querySelector("#nudge-calendar-update");
-    if (calBtn) calBtn.addEventListener("click", () => ctx.navigate("#/more"));
+    if (exportBtn) exportBtn.addEventListener("click", () => ctx.navigate("#/settings/backup"));
   }
 
   function buildCardEl(contact) {

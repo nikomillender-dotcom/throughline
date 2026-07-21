@@ -1,0 +1,127 @@
+// Sign-in (frontend-spec-v3.md section 3.1), route #/signin. Signed-out,
+// the composition root renders ONLY the auth screens (no nav, no chrome).
+// Real <form>, real <label>s, autocomplete="username" / "current-password".
+//
+// This is also where the SECOND-DEVICE migration check happens
+// (integration-overview-v3.md section 5, step 4): on a SUCCESSFUL sign-in
+// (never on sign-up, which is always a clean/empty account, and never on a
+// restored session at plain boot), diff this device's local data against
+// the account's reference snapshot (src/store/migrationMock.js, the
+// documented MOCK stand-in for the backend's real detection). A boot-time
+// restored session skips this entirely on purpose: reconciliation is an
+// explicit sign-in event, not something to re-litigate on every reload.
+import { COPY } from "../../copy.js";
+import { escapeHtml } from "../../dom.js";
+import { detectMigrationCandidates, readReferenceSnapshot, saveReferenceSnapshot } from "../../../store/migrationMock.js";
+
+function errorMessageFor(code) {
+  if (code === "invalid-credentials") return COPY.authInvalidCredentials;
+  if (code === "rate-limited") return COPY.authRateLimited;
+  return COPY.authUnknown;
+}
+
+export async function mount(main, ctx) {
+  main.innerHTML = `
+    <div class="auth-screen">
+      <div class="auth-card">
+        <div class="auth-wordmark">
+          <svg width="26" height="26" viewBox="0 0 100 100" aria-hidden="true">
+            <path d="M25,34 L75,34" stroke="#B67A00" stroke-width="10" stroke-linecap="round" fill="none"/>
+            <path d="M25,66 L75,66" stroke="#6A4C93" stroke-width="10" stroke-linecap="round" fill="none"/>
+            <path d="M50,28 L50,72" stroke="#C15F3C" stroke-width="10" stroke-linecap="round" fill="none"/>
+            <path d="M25,50 L75,50" stroke="#1D6A8C" stroke-width="10" stroke-linecap="round" fill="none"/>
+          </svg>
+          Throughline
+        </div>
+        <h1 class="auth-heading">${escapeHtml(COPY.signInHeading)}</h1>
+        <form id="signin-form" novalidate>
+          <div class="field">
+            <label for="si-username">${escapeHtml(COPY.signInUsernameLabel)}</label>
+            <input type="text" id="si-username" name="username" autocomplete="username" required>
+          </div>
+          <div class="field">
+            <label for="si-password">${escapeHtml(COPY.signInPasswordLabel)}</label>
+            <input type="password" id="si-password" name="password" autocomplete="current-password" required>
+          </div>
+          <p class="field__error" id="signin-error" role="alert" hidden></p>
+          <button type="submit" class="btn btn--primary btn--block" id="signin-submit">${escapeHtml(COPY.signInSubmit)}</button>
+        </form>
+        <p class="auth-quiet-link"><a href="#/reset">${escapeHtml(COPY.signInForgot)}</a></p>
+        <p class="auth-quiet-link"><a href="#/signup">${escapeHtml(COPY.signInNewHere)}</a></p>
+      </div>
+    </div>
+  `;
+
+  const form = main.querySelector("#signin-form");
+  const errorEl = main.querySelector("#signin-error");
+  const submitBtn = main.querySelector("#signin-submit");
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorEl.hidden = true;
+    const username = main.querySelector("#si-username").value.trim();
+    const password = main.querySelector("#si-password").value;
+    if (!username || !password) return;
+
+    submitBtn.disabled = true;
+    try {
+      const result = await ctx.authStore.signIn(username, password);
+      if (!result.ok) {
+        errorEl.textContent = errorMessageFor(result.code);
+        errorEl.hidden = false;
+        main.querySelector("#si-password").focus();
+        return;
+      }
+      await afterSuccessfulSignIn();
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  async function afterSuccessfulSignIn() {
+    // store.init() already ran at boot (app.js), local-only, so this
+    // device's data is already readable the instant a session exists.
+    const account = await ctx.authStore.getSession();
+    if (!account) { ctx.navigate("#/today"); return; }
+
+    const alreadySeeded = await ctx.authStore.hasSeededData(account.username);
+    if (!alreadySeeded) {
+      // First-ever session for this account on this browser: a CLEAN
+      // upload, no review needed (frontend-spec-v3.md section 4). Seed the
+      // baseline and go straight in.
+      await ctx.authStore.markSeeded(account.username);
+      const [contacts, archived] = await Promise.all([
+        ctx.store.listContacts({ status: "active" }),
+        ctx.store.listContacts({ status: "archived" }),
+      ]);
+      saveReferenceSnapshot(account.username, [...contacts, ...archived]);
+      ctx.navigate("#/today");
+      return;
+    }
+
+    const [contacts, archived, activities] = await Promise.all([
+      ctx.store.listContacts({ status: "active" }),
+      ctx.store.listContacts({ status: "archived" }),
+      ctx.store.listActivities(),
+    ]);
+    const allContacts = [...contacts, ...archived];
+    const reference = readReferenceSnapshot(account.username);
+    const merge = detectMigrationCandidates(allContacts, reference);
+
+    if (!merge) {
+      saveReferenceSnapshot(account.username, allContacts);
+      ctx.navigate("#/today");
+      return;
+    }
+
+    const countFor = (id) => activities.filter((a) => Array.isArray(a.contactIds) && a.contactIds.includes(id)).length;
+    for (const d of merge.possibleDuplicates) {
+      d.localCount = countFor(d.localId);
+      d.referenceCount = countFor(d.referenceId);
+    }
+    ctx.pendingMigration = merge;
+    ctx.navigate("#/migration-review");
+  }
+
+  main.querySelector("#si-username").focus();
+}

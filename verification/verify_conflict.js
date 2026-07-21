@@ -3,6 +3,7 @@
 const puppeteer = require("puppeteer-core");
 const fs = require("fs");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const OUT = path.join(__dirname, "out");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
@@ -22,8 +23,7 @@ async function main() {
   const client = await page.target().createCDPSession();
   await client.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: OUT });
 
-  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
-  await page.click("#ob-skip");
+  await bootSignedIn(page, BASE, "conflict");
   await page.waitForFunction(() => location.hash === "#/today");
 
   // v2.1: creation no longer has #f-next-date; plain save lands on the card

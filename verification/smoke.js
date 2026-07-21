@@ -3,6 +3,7 @@
 // verification suite (see verify_v2.js for the real flow coverage); this is
 // a fast "does it even load" pass across the whole route surface.
 const puppeteer = require("puppeteer-core");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const BASE = "http://localhost:5173";
@@ -41,6 +42,19 @@ async function main() {
   await page.reload({ waitUntil: "networkidle0" });
   await page.waitForSelector("#app-root:not([style*='display: none'])", { timeout: 5000 });
   console.log("Boot OK");
+
+  // v3: signed-out renders ONLY the auth screens; sign up first (without
+  // the shared bootSignedIn helper's auto-skip, since THIS suite wants to
+  // test the #ob-skip click wiring itself) to reach onboarding.
+  await page.click('a[href="#/signup"]');
+  await page.waitForSelector("#signup-form");
+  await page.type("#su-username", "smoke" + Date.now());
+  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.evaluate(() => document.getElementById("signup-submit")?.click());
+  await page.waitForSelector(".pindisp", { timeout: 5000 });
+  await page.click("#pin-confirm-checkbox");
+  await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
+  await page.waitForSelector("#ob-skip", { timeout: 5000 });
 
   const skipCount = await page.evaluate(() => document.querySelectorAll("#ob-skip").length);
   console.log("ob-skip element count:", skipCount);

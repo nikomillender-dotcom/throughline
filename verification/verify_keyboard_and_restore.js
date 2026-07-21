@@ -2,6 +2,7 @@
 // plus the archived-partner Restore flow (INV-1 enforced on restore).
 const puppeteer = require("puppeteer-core");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const BASE = "http://localhost:5173";
 
@@ -17,8 +18,7 @@ async function main() {
   const page = await browser.newPage();
   page.on("pageerror", (e) => console.log("PAGEERROR", e.message));
 
-  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
-  await page.click("#ob-skip");
+  await bootSignedIn(page, BASE, "kbtest");
   await page.waitForFunction(() => location.hash === "#/today");
 
   // v2.1: creation no longer has #f-next-date; plain save lands on the card.

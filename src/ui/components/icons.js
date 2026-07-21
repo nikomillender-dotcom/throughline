@@ -28,6 +28,13 @@ export const icons = {
   // v2 NEW (section 1.1): the Settings tab, replacing "info".
   gear: () => svg(`<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.4M12 18.1v2.4M20.5 12h-2.4M5.9 12H3.5M17.7 6.3l-1.7 1.7M8 16l-1.7 1.7M17.7 17.7L16 16M8 8L6.3 6.3"/>`),
   chevronDown: () => svg(`<path d="M5 9l7 7 7-7"/>`),
+  // v3 NEW icons (frontend-spec-v3.md): Events, attachments, the PIN vault
+  // download action, and the sync chip.
+  calendar: () => svg(`<rect x="3.5" y="5" width="17" height="15" rx="1.5"/><path d="M8 3.5v3M16 3.5v3M3.5 10h17"/>`),
+  paperclip: () => svg(`<path d="M7 12.5l6.5-6.5a3.2 3.2 0 0 1 4.5 4.5l-8 8a5 5 0 0 1-7-7l7.5-7.5"/>`),
+  download: () => svg(`<path d="M12 3.5v11M8 11l4 4 4-4"/><path d="M4.5 17.5v2a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-2"/>`),
+  refresh: () => svg(`<path d="M19 12a7 7 0 1 1-2-4.9"/><path d="M19 4v4h-4"/>`),
+  lock: () => svg(`<rect x="5" y="11" width="14" height="9" rx="1.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/>`),
 };
 
 export const PRONG_ICON = {

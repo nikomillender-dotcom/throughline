@@ -133,25 +133,62 @@ main#app-main {
   * { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }
 
-@media (min-width: 860px) {
-  /* Desktop sidebar: the tab bar leaves the bottom-flex layout and becomes a
-     fixed left rail; the app-shell scrolls independently within #app-root. */
-  #app-root { flex-direction: row; }
-  .app-shell { padding-left: var(--sp-6); padding-right: var(--sp-6); margin-left: 220px; max-width: 720px; }
-  .tabbar {
-    position: fixed;
-    left: 0;
-    top: 0;
-    bottom: 0;
-    width: 220px;
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-start;
-    gap: var(--sp-2);
-    padding: var(--sp-6) var(--sp-3);
-    border-top: none;
-    border-right: 1px solid var(--hairline);
+/* v3 (frontend-spec-v3.md section 5): desktop reflow at ~960px. Superseded
+   the earlier v2.1 860px "reuse .tabbar as a sidebar" rule with a REAL,
+   separate .rail-nav element (see components.css), because desktop and
+   phone genuinely need different CONTENTS now, not just different CSS
+   positioning of the same markup: phone keeps the 6-item bottom bar +
+   center Add spring-up button (R-A, unchanged), desktop drops Add entirely
+   in favor of the per-page contextual action button, adds the wordmark and
+   the account/sync chip, and gains a list-rail slot for master-detail
+   sections (Partners, Events) plus a settings section-rail. Both .tabbar
+   and .rail-nav are always in the DOM (nav.js renders both); exactly one is
+   ever visible per breakpoint, via plain CSS display, so neither needs a JS
+   resize listener and neither is ever in both the tab order and the a11y
+   tree at once (display:none removes both, per the base-css .press-menu[hidden]
+   pattern already proven safe in this codebase). */
+#desktop-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+@media (min-width: 960px) {
+  /* Self-caught bug (banked pattern, see the v1/v2 Frontend brain lessons
+     on [hidden] vs a class-level display declaration): components.css
+     already declares an UNCONDITIONAL `.tabbar { display: flex }` (mobile
+     default) and my new UNCONDITIONAL `.rail-nav { display: none }`
+     (desktop-hidden default), both at 0-1-0 specificity. Because
+     components.css loads AFTER this file, its unconditional rules win the
+     specificity TIE at ANY width, silently defeating these two
+     media-scoped overrides regardless of viewport (verified with
+     getComputedStyle in verify_v3_smoke.js: the tabbar stayed
+     display:flex and the rail stayed display:none even at 1280px, before
+     this fix). Fixed by bumping SPECIFICITY (id + class, 1-1-0) rather
+     than depending on stylesheet load order, so this can never regress
+     if the file order ever changes again. */
+  #nav-wrap .tabbar { display: none; }
+  #nav-wrap .rail-nav { display: flex; }
+  #desktop-body { flex-direction: row; }
+  .app-shell {
+    padding-left: var(--sp-6);
+    padding-right: var(--sp-6);
+    margin-left: 0;
+    max-width: 720px;
+    flex: 1 1 auto;
   }
-  .tab { flex-direction: row; justify-content: flex-start; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); }
   main#app-main { padding-bottom: var(--sp-8); }
+  #desktop-list-rail:not(:empty) {
+    display: block;
+    width: var(--list-rail-width);
+    flex-shrink: 0;
+    border-right: 1px solid var(--hairline);
+    background: #FBF9F4;
+    padding: var(--sp-4) var(--sp-3);
+    overflow-y: auto;
+  }
+}
+@media (max-width: 959px) {
+  #nav-wrap .rail-nav { display: none; }
+  #desktop-list-rail { display: none; }
 }

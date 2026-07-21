@@ -35,7 +35,22 @@ function assert(cond, msg) {
   await page.goto(`${BASE}/index.html`, { waitUntil: "networkidle0" });
   await new Promise((r) => setTimeout(r, 300));
 
-  assert(pageErrors.length === 0, `no console/page errors on cold boot (got: ${JSON.stringify(pageErrors)})`);
+  // v3: signed-out renders ONLY the auth screens (contract.v3.js); this
+  // suite specifically wants to exercise ONBOARDING itself, so it signs up
+  // a throwaway account and clears the PIN vault WITHOUT using the shared
+  // bootSignedIn helper (which also auto-skips onboarding), landing on
+  // onboarding step 1 for the rest of this file's existing assertions.
+  await page.click('a[href="#/signup"]');
+  await page.waitForSelector("#signup-form");
+  await page.type("#su-username", "smoke21" + Date.now());
+  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.evaluate(() => document.getElementById("signup-submit")?.click());
+  await page.waitForSelector(".pindisp", { timeout: 5000 });
+  await page.click("#pin-confirm-checkbox");
+  await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
+  await page.waitForSelector("#ob-heading", { timeout: 5000 });
+
+  assert(pageErrors.length === 0, `no console/page errors on cold boot + signup (got: ${JSON.stringify(pageErrors)})`);
 
   // ---- Onboarding: 6 steps, Back button from step 2 ----
   const step1Heading = await page.$eval("#ob-heading", (el) => el.textContent);

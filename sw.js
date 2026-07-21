@@ -12,10 +12,17 @@
 //
 // v2.1 (frontend-spec-v2.1.md section 14): five new files this round
 // (orgAutocomplete.js, rankBadge.js, promisePrompt.js, partnerLabel.js, the
-// support-ranks settings page), NO deletions. CACHE_NAME bumps to v4 so real
-// installed users (Niko, Lokeya) upgrade cleanly instead of running the new
-// router/screens against a stale cached shell.
-const CACHE_NAME = "throughline-shell-v4";
+// support-ranks settings page), NO deletions. CACHE_NAME bumped to v4 so
+// real installed users (Niko, Lokeya) upgrade cleanly instead of running
+// the new router/screens against a stale cached shell.
+//
+// v3 (frontend-spec-v3.md section 11): auth screens, the migration UI,
+// Events views, the attachment UI, the sync chip, and the settings account
+// pane are all new this round. NO deletions (log.js/#/log stays; Archive is
+// a presentation rename only, see log.js and the build report). CACHE_NAME
+// bumps to v5 so a signed-out visitor gets the auth-gated shell, not a
+// stale pre-accounts cache.
+const CACHE_NAME = "throughline-shell-v5";
 
 const SHELL_FILES = [
   "./",
@@ -40,6 +47,9 @@ const SHELL_FILES = [
   "./src/ui/components/rankBadge.js",
   "./src/ui/components/orgAutocomplete.js",
   "./src/ui/components/promisePrompt.js",
+  "./src/ui/components/syncChip.js",
+  "./src/ui/components/filterSortPopup.js",
+  "./src/ui/components/pinVault.js",
   "./src/ui/views/today.js",
   "./src/ui/views/partners.js",
   "./src/ui/views/partnerForm.js",
@@ -49,6 +59,13 @@ const SHELL_FILES = [
   "./src/ui/views/activityNote.js",
   "./src/ui/views/log.js",
   "./src/ui/views/onboarding.js",
+  "./src/ui/views/events.js",
+  "./src/ui/views/eventForm.js",
+  "./src/ui/views/eventCard.js",
+  "./src/ui/views/migrationReview.js",
+  "./src/ui/views/auth/signIn.js",
+  "./src/ui/views/auth/signUp.js",
+  "./src/ui/views/auth/reset.js",
   "./src/ui/views/settings/landing.js",
   "./src/ui/views/settings/backup.js",
   "./src/ui/views/settings/calendar.js",
@@ -58,6 +75,8 @@ const SHELL_FILES = [
   "./src/ui/views/settings/install.js",
   "./src/ui/views/settings/data.js",
   "./src/ui/views/settings/about.js",
+  "./src/ui/views/settings/account.js",
+  "./src/ui/views/settings/recoveryPin.js",
   "./src/ui/views/settings/_shared.js",
   "./src/store/dateUtil.js",
   "./src/store/quarterUtil.js",
@@ -71,11 +90,17 @@ const SHELL_FILES = [
   "./src/store/supportRank.js",
   "./src/store/localStorageDataStore.js",
   "./src/store/httpDataStore.js",
+  "./src/store/mockAuthStore.js",
+  "./src/store/migrationMock.js",
+  "./src/store/contract.v3.js",
   "./src/store/config.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/maskable-512.png",
   "./icons/apple-touch-icon-180.png",
+  "./icons/favicon-48.png",
+  "./icons/favicon-32.png",
+  "./icons/favicon-16.png",
 ];
 
 self.addEventListener("install", (event) => {

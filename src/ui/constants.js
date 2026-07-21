@@ -62,3 +62,40 @@ export const DROP_REASONS = [
   "Duplicate",
   "Handed off",
 ];
+
+// ---- v3 (frontend-spec-v3.md section 6.2): reminder presets. "how many
+// reminders you want" -> a small control that sets reminderLeadsMinutes from
+// PRESETS. Minutes-before-event, matching contract.v3.js's units exactly. ----
+export const REMINDER_PRESETS = [
+  { value: 0, label: "No reminders", minutes: [] },
+  { value: 1, label: "1 day before", minutes: [1440] },
+  { value: 2, label: "1 week and 1 day before", minutes: [10080, 1440] },
+  { value: 3, label: "1 week, 1 day, and morning of", minutes: [10080, 1440, 0] },
+];
+
+/** Maps a stored reminderLeadsMinutes array back to the closest preset value, for display. */
+export function reminderPresetFor(minutes) {
+  const sorted = [...(minutes || [])].sort((a, b) => b - a);
+  const match = REMINDER_PRESETS.find((p) => JSON.stringify([...p.minutes].sort((a, b) => b - a)) === JSON.stringify(sorted));
+  return match ? match.value : (sorted.length ? -1 : 0); // -1 = a custom/unrecognized combination
+}
+
+// ---- v3 (frontend-spec-v3.md section 5.2): the desktop contextual action
+// button reads its label + destination from the current page. Phone never
+// uses this (R-A: the spring-up Add menu stays exactly as shipped there). ----
+export const CONTEXTUAL_ACTION = {
+  today: { label: "Log an interaction", href: "#/interaction/new" },
+  partners: { label: "Add a partner", href: "#/partners/new" },
+  "partner-card": { label: "Log an interaction", hrefFor: (id) => `#/interaction/new?contactId=${id}` },
+  events: { label: "Log an event", href: "#/events/new" },
+  log: { label: "Log an activity", href: "#/activity/new" },
+};
+
+// ---- v3 (frontend-spec-v3.md section 5): desktop left rail nav ----
+export const RAIL_NAV_ITEMS = [
+  { route: "today", href: "#/today", label: "Today" },
+  { route: "partners", href: "#/partners", label: "Partners" },
+  { route: "events", href: "#/events", label: "Events" },
+  { route: "log", href: "#/log", label: "Archive" },
+  { route: "settings", href: "#/settings", label: "Settings" },
+];

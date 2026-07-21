@@ -64,4 +64,36 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+
+  /* v3 (frontend-spec-v3.md section 9.1): new-surface tokens. --accent is an
+     ALIAS to the already-checkpoint-verified --rank-s-ring hex, never a new
+     literal, so there is exactly one source of truth for this exact color
+     and it can never silently drift from Frederick's verified number.
+     --pill-new-bg is the DEEPENED terracotta fix from N2 (the shipped
+     white-on-#C15F3C pill was 4.23:1, below the 4.5:1 floor for small bold
+     text; #8F3E22 clears 7.29:1), aliased to --rank-s-ink for the same
+     one-source-of-truth reason. */
+  --accent: var(--rank-s-ring); /* #C15F3C, 3.99:1 on paper */
+  --pill-new-bg: var(--rank-s-ink); /* #8F3E22, 7.29:1 white-text fix, N2 */
+  --sync-synced: var(--success); /* #2E6B3E, 6.03:1 on paper */
+  --sync-queued: var(--accent); /* #C15F3C, 3.99:1 on paper */
+  --sync-offline: var(--muted); /* #5C635F, 5.82:1 on paper */
+
+  /* v3: event prong chips, Frederick N2 checkpoint-verified exact pairs
+     (6.01:1 / 7.67:1 / 8.95:1, all clear 4.5:1). Distinct from the existing
+     v1/v2 --chip--prong-* classes (components.css) on purpose: those were
+     verified against THEIR OWN hex pair by an earlier checkpoint and are
+     never touched by this round, avoiding any regression risk to an
+     already-shipped, already-verified surface. */
+  --evchip-community-ink: #7A5200;
+  --evchip-community-bg: rgba(182, 122, 0, 0.08);
+  --evchip-school-ink: #124E68;
+  --evchip-school-bg: rgba(29, 106, 140, 0.08);
+  --evchip-employer-ink: #4A336B;
+  --evchip-employer-bg: rgba(106, 76, 147, 0.08);
+
+  /* v3: desktop layout constants (frontend-spec-v3.md section 5) */
+  --rail-width: 210px;
+  --list-rail-width: 320px;
+  --desktop-breakpoint: 960px;
 }

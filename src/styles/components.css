@@ -535,3 +535,347 @@ dialog.confirm-dialog::backdrop {
   font-size: 1rem;
 }
 .login-form .btn { margin-top: var(--sp-2); width: 100%; }
+
+/* ============================================================================
+   v3 (frontend-spec-v3.md): desktop rail nav, sync chip, auth screens, the
+   PIN vault, the Filter/Sort popup, event prong chips, and pills. All new
+   this round; nothing above this line is touched.
+   ============================================================================ */
+
+/* ---- Desktop rail nav (section 5.1). Hidden below 960px (base.css). ---- */
+.rail-nav {
+  display: none; /* shown by base.css at >=960px */
+  width: var(--rail-width);
+  flex-shrink: 0;
+  flex-direction: column;
+  background: #F7F3EC;
+  border-right: 1px solid var(--hairline);
+  padding: var(--sp-6) var(--sp-3);
+  gap: var(--sp-1);
+}
+.rail-nav__wordmark {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  color: var(--primary-dark);
+  font-size: 1.05rem;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  text-decoration: none;
+  margin-bottom: var(--sp-6);
+}
+.rail-nav__items { display: flex; flex-direction: column; gap: 2px; }
+.rail-nav__item {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--muted);
+  text-decoration: none;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-control);
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.rail-nav__item:hover { background: rgba(15, 92, 86, 0.06); }
+.rail-nav__item--active { background: var(--primary-soft, rgba(15,92,86,0.09)); color: var(--primary-dark); }
+.rail-nav__contextual {
+  margin: var(--sp-4) 0 0;
+  justify-content: flex-start;
+  text-decoration: none;
+}
+.rail-nav__spacer { flex: 1; }
+.rail-nav__account {
+  border-top: 1px solid var(--hairline);
+  padding-top: var(--sp-3);
+  margin-top: var(--sp-3);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  text-decoration: none;
+  color: var(--ink);
+}
+.rail-nav__avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.rail-nav__who { font-size: 12px; line-height: 1.3; min-width: 0; }
+.rail-nav__username { font-weight: 700; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-nav__sync { display: flex; align-items: center; gap: 5px; color: var(--muted); }
+
+/* ---- Sync dots + spinner (N5: color is never the only carrier; every
+   state also carries a word wherever a dot appears, see syncChip.js and
+   the rail account chip's visually-hidden label). ---- */
+.sync-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.sync-dot--synced { background: var(--sync-synced); }
+.sync-dot--queued { background: var(--sync-queued); }
+.sync-dot--offline { background: var(--sync-offline); }
+.sync-spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2px solid var(--sync-queued);
+  border-top-color: transparent;
+  animation: sync-spin 0.8s linear infinite;
+}
+@keyframes sync-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .sync-spinner { animation: none; border-top-color: var(--sync-queued); }
+}
+.sync-chip.chip--sync-synced { color: var(--success); background: rgba(46,107,62,0.08); border-color: transparent; }
+.sync-chip.chip--sync-syncing { color: var(--accent-text, var(--warm-accent)); background: rgba(193,95,60,0.08); border-color: transparent; }
+.sync-chip.chip--sync-offline { color: var(--muted); background: #ECE7DE; border-color: transparent; }
+
+/* ---- Filter / Sort popup (section 5.4, 9). Desktop-only trigger; the
+   phone screens keep their own shipped chip-row/select controls untouched. ---- */
+.fs-popup-wrap { position: relative; display: inline-block; }
+.fbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--primary-dark);
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  padding: var(--sp-2) var(--sp-3);
+  min-height: 36px;
+  cursor: pointer;
+}
+.fbtn__car { font-size: 9px; color: var(--muted); }
+.fs-popup[hidden] { display: none !important; }
+.fs-popup {
+  position: absolute;
+  left: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: 0 6px 18px rgba(31, 36, 34, 0.14);
+  padding: var(--sp-3);
+  width: 220px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+.fs-popup__label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: var(--sp-2) 0 var(--sp-1);
+}
+.fs-popup__opt {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: 0.85rem;
+  font-weight: 400;
+  padding: 4px 2px;
+  min-height: 32px;
+}
+.fs-popup__actions { margin-top: var(--sp-3); }
+
+/* ---- Auth screens (section 3). Signed-out, ONLY these render, no nav, no chrome. ---- */
+.auth-screen {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+}
+.auth-card { max-width: 380px; width: 100%; }
+.auth-card--vault { max-width: 420px; }
+.auth-wordmark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.25rem;
+  color: var(--primary-dark);
+  margin-bottom: var(--sp-4);
+}
+.auth-heading { text-align: center; margin-bottom: var(--sp-4); }
+.auth-quiet-link { text-align: center; font-size: 0.85rem; margin: var(--sp-2) 0 0; }
+.auth-reassurance { text-align: center; margin-top: var(--sp-3); }
+
+/* ---- The PIN vault card (sections 3.2, 3.4). GitHub-recovery-codes-serious:
+   a 2px primary border, a terracotta top edge. ---- */
+.vault {
+  background: var(--surface);
+  border: 2px solid var(--primary);
+  border-radius: var(--radius-card);
+  padding: var(--sp-6) var(--sp-4);
+  position: relative;
+}
+.vault::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 4px;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--accent);
+}
+.vault__heading { text-align: center; margin: 0 0 var(--sp-2); }
+.vault__body { color: var(--muted); font-size: 0.9rem; text-align: center; margin-bottom: var(--sp-3); }
+.pindisp {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  background: var(--paper);
+  border: 1px dashed var(--primary);
+  border-radius: var(--radius-control);
+  padding: var(--sp-4) var(--sp-2);
+  margin: var(--sp-3) 0;
+  color: var(--ink);
+  word-break: break-all;
+}
+.vault__caution {
+  background: var(--paper);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-control);
+  padding: var(--sp-3);
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin: var(--sp-3) 0;
+}
+.vault__caution p { margin: 0; }
+.vault__confirm { margin-top: var(--sp-3); }
+.check-label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  font-weight: 400 !important;
+  cursor: pointer;
+}
+.check-label input[type="checkbox"] { width: 20px; height: 20px; flex-shrink: 0; margin-top: 2px; }
+
+/* ---- Pills (event state chips: Planned / Happened / New). Distinct from
+   .chip on purpose (a pill is a small STATUS marker, never a filter
+   toggle); every pill ships with a word, never color alone (SC 1.4.1). ---- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+}
+.pill--plan { background: var(--primary-soft, rgba(15,92,86,0.1)); color: var(--primary-dark); }
+.pill--sync { background: rgba(46,107,62,0.1); color: var(--success); }
+/* N2 fix: deepened terracotta fill (--pill-new-bg, #8F3E22) with white text
+   clears 7.29:1; the shipped accent #C15F3C would only be 4.23:1 for small
+   bold white text, below the 4.5:1 floor. Never revert to --accent here. */
+.pill--new { background: var(--pill-new-bg); color: #fff; }
+
+/* ---- Event prong chips (section 6.2). Frederick N2 checkpoint-verified
+   exact pairs; distinct tokens from the existing .chip--prong-* classes on
+   purpose (see the tokens.css comment). ---- */
+.evchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid;
+}
+.evchip--community { color: var(--evchip-community-ink); background: var(--evchip-community-bg); border-color: var(--prong-community); }
+.evchip--school { color: var(--evchip-school-ink); background: var(--evchip-school-bg); border-color: var(--prong-school); }
+.evchip--employer { color: var(--evchip-employer-ink); background: var(--evchip-employer-bg); border-color: var(--prong-employer); }
+.evchip--dot { width: 10px; height: 10px; padding: 0; border-radius: 50%; }
+
+/* ---- The tinder-style migration match review (section 4, N4). ---- */
+.migration-summary { list-style: none; padding: 0; margin: var(--sp-4) 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.migration-summary li { display: flex; align-items: center; gap: var(--sp-3); font-weight: 600; }
+.migration-summary__count {
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.3rem;
+  min-width: 34px;
+  text-align: right;
+  color: var(--primary-dark);
+}
+.migration-card__count { text-align: center; }
+.migration-card {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: 0 3px 10px rgba(31,36,34,0.1);
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+  max-width: 400px;
+  margin: 0 auto;
+}
+.migration-card--animated { transition: opacity 150ms ease; }
+.migration-card__name { font-family: var(--font-serif); font-weight: 700; font-size: 1.3rem; margin: 0; }
+.migration-card__question { font-weight: 600; margin-top: var(--sp-3); }
+.migration-card__actions { max-width: 400px; margin: var(--sp-4) auto 0; }
+.migration-card__footer { text-align: center; max-width: 400px; margin: var(--sp-3) auto 0; }
+.migration-datefix-list { list-style: none; margin: 0; padding: 0; }
+.migration-datefix-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--hairline);
+  flex-wrap: wrap;
+}
+.migration-datefix-row span { flex: 1 1 160px; }
+
+/* ---- Desktop master-detail list-rail rows (Partners/Events, section 5.4);
+   the SETTINGS section-rail (section 5.6). ---- */
+.listrow { list-style: none; }
+.listrow--on { background: var(--primary-soft, rgba(15,92,86,0.09)); border-radius: var(--radius-control); }
+.listrow__link {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  text-decoration: none;
+  color: var(--ink);
+  min-height: 44px;
+}
+.listrow__text { min-width: 0; }
+.listrow__name { display: block; font-weight: 700; font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-section-heading { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin: 0 0 var(--sp-2); }
+.rail-section-list { list-style: none; margin: 0; padding: 0; }
+.rail-section-list__item {
+  display: block;
+  padding: var(--sp-2) var(--sp-2);
+  border-radius: var(--radius-control);
+  text-decoration: none;
+  color: var(--ink);
+  font-size: 0.85rem;
+  font-weight: 600;
+  min-height: 40px;
+  line-height: 1.6;
+}
+.rail-section-list__item--active { background: var(--primary-soft, rgba(15,92,86,0.09)); color: var(--primary-dark); }
+
+/* ---- Settings > Account profile header ---- */
+.acct-profile { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.acct-profile__avatar {
+  width: 44px; height: 44px; border-radius: 50%;
+  background: var(--accent); color: #fff; font-weight: 700;
+  display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+.acct-profile__username { font-family: var(--font-serif); font-weight: 700; font-size: 1.1rem; margin: 0; }

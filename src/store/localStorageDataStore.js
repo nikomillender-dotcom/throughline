@@ -32,16 +32,25 @@
 import { newId } from "./uuid.js";
 import { todayStr } from "./dateUtil.js";
 import { quarterKeyFor } from "./quarterUtil.js";
-import { migrate1to2, needsMigration, migrate2to3, needsMigration2to3, projectPromise } from "./migrate.js";
+import {
+  migrate1to2, needsMigration,
+  migrate2to3, needsMigration2to3,
+  migrate3to4, needsMigration3to4,
+  projectPromise,
+} from "./migrate.js";
 import {
   ValidationError,
   validateContact,
   validateActivity,
+  validateEvent,
   defaultSettings,
   coercePromiseFields,
   PRONGS,
   ASSIGNEES,
   STAGES,
+  EVENT_ATTACHMENT_MIME_ALLOWLIST,
+  EVENT_ATTACHMENT_MAX_BYTES,
+  EVENT_ATTACHMENT_MAX_COUNT,
 } from "./validators.js";
 
 // Storage key is unchanged across the v1 -> v2 -> v3 upgrades: migration
@@ -54,6 +63,18 @@ const STORAGE_KEY = "throughline:v1:store";
 // one-way and (unlike importAll) have no other undo path.
 const PREMIGRATION_KEY = "throughline:premigration:v1";
 
+// v3 (contract.v3.js): event attachment BYTES are explicitly NOT part of
+// StoreFile (they live in a private Storage bucket server-side). This mock
+// keeps them in a SEPARATE localStorage key, never inside STORAGE_KEY's JSON
+// blob, so a JSON export of the main store never carries flyer bytes, matching
+// the contract's own "a JSON-only backup carries event metadata but not
+// flyer bytes" note. MOCK-ONLY: the real adapter (Edelgard's SupabaseDataStore)
+// replaces this with real Storage bucket calls and short-lived signed URLs;
+// this file is never the seam Edelgard integrates against directly, only the
+// DataStore method SHAPES are (see the build report for the documented mock
+// boundary).
+const ATTACHMENTS_KEY = "throughline:v1:eventAttachments";
+
 function nowISO() {
   return new Date().toISOString();
 }
@@ -61,20 +82,22 @@ function nowISO() {
 function emptyState() {
   return {
     app: "throughline",
-    schemaVersion: 3, // v2.1
+    schemaVersion: 4, // v3
     settings: defaultSettings(),
     contacts: [],
     activities: [],
+    events: [], // v3 NEW
     sequences: [],
     weeklyThree: [],
   };
 }
 
-/** Chain migrate1to2 then migrate2to3, each only if still needed (idempotent). */
+/** Chain migrate1to2, migrate2to3, then migrate3to4, each only if still needed (idempotent). */
 function migrateToLatest(shaped) {
   let s = shaped;
   if (needsMigration(s)) s = migrate1to2(s);
   if (needsMigration2to3(s)) s = migrate2to3(s);
+  if (needsMigration3to4(s)) s = migrate3to4(s);
   return s;
 }
 
@@ -100,6 +123,12 @@ const ACTIVITY_DIFF_FIELDS = [
   "title", "date", "prong", "status", "preEts", "notes", "assignee", "eventTag", "contactIds", "archivedAt",
   "promise", "promiseDueDate", "promiseStatus", // v2.1 NEW: activity-level fields ARE ordinary merge fields
 ];
+// v3 NEW: event fields eligible for the same-id import-merge diff. Attachment
+// bytes are never part of a JSON export/import (see the ATTACHMENTS_KEY note).
+const EVENT_DIFF_FIELDS = [
+  "name", "eventDate", "eventTime", "prongs", "includedPartnerIds", "attendeePartnerIds",
+  "attendeeNames", "reminderLeadsMinutes", "attendedCount", "youngAdultCount", "notes",
+];
 
 function diffFields(mine, theirs, fieldList) {
   const out = [];
@@ -117,6 +146,9 @@ function contactLabel(c) {
 function activityLabel(a) {
   return a.title;
 }
+function eventLabel(e) {
+  return e.name;
+}
 
 // Re-export so callers that already import from here are not broken (HttpDataStore
 // will import from validators.js directly).
@@ -130,6 +162,24 @@ export class LocalStorageDataStore {
     this._listeners = new Set();
     this._hydrateNotice = null; // set if init() recovered from a corrupt read
     this._lastImport = null; // { snapshot, incomingContactsById, incomingActivitiesById }
+
+    // ---- v3 (contract.v3.js): SyncStatus, local-first sync chip surface ----
+    // MOCK-ONLY simulation, honestly documented: this adapter has no real
+    // network round trip (it is the same browser tab writing to its own
+    // localStorage), so "syncing" here means "reacted to a real
+    // online/offline browser event", not "actually pushed to a server".
+    // getSyncStatus()/subscribeSync() are still the REAL contract shape
+    // Edelgard's SupabaseDataStore implements for real; this just proves the
+    // UI renders every honest state correctly (frontend-spec-v3.md section 7).
+    this._syncListeners = new Set();
+    this._syncStatus = {
+      connection: (typeof navigator !== "undefined" && navigator.onLine === false) ? "offline" : "online",
+      state: "synced",
+      pendingCount: 0,
+      lastSyncedAt: null,
+      dataAsOf: null,
+    };
+    this._syncTimer = null;
   }
 
   get initialized() {
@@ -159,14 +209,15 @@ export class LocalStorageDataStore {
             settings: parsed.settings || {},
             contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
             activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+            events: Array.isArray(parsed.events) ? parsed.events : [], // v3 NEW
             sequences: [],
             weeklyThree: [],
           };
-          if (needsMigration(shaped) || needsMigration2to3(shaped)) {
+          if (needsMigration(shaped) || needsMigration2to3(shaped) || needsMigration3to4(shaped)) {
             // Write the one-time pre-migration snapshot BEFORE touching
-            // anything (Frederick BLOCKER 1, v2; reused for v2.1's 2->3
-            // pass). Only fires on an actual upgrade, and only once: an
-            // already-v3 store never reaches here.
+            // anything (Frederick BLOCKER 1, v2; reused for v2.1's 2->3 pass
+            // and v3's 3->4 pass). Only fires on an actual upgrade, and only
+            // once: an already-v4 store never reaches here.
             try {
               localStorage.setItem(PREMIGRATION_KEY, raw);
             } catch {
@@ -201,6 +252,23 @@ export class LocalStorageDataStore {
 
       this._initialized = true;
 
+      // v3: seed the sync surface once boot resolves (a fresh boot with a
+      // live session counts as "just synced" in this local-first mock: the
+      // local cache IS the source of truth for reads, exactly like the real
+      // adapter's optimistic-local behavior).
+      const bootNow = nowISO();
+      this._syncStatus = {
+        ...this._syncStatus,
+        state: "synced",
+        pendingCount: 0,
+        lastSyncedAt: bootNow,
+        dataAsOf: bootNow,
+      };
+      if (typeof window !== "undefined") {
+        window.addEventListener("online", () => this._handleConnectionChange(true));
+        window.addEventListener("offline", () => this._handleConnectionChange(false));
+      }
+
       // The subscribe half of the write gate (Fix A3): only start listening
       // for cross-tab changes AFTER initialized flips true.
       window.addEventListener("storage", (e) => {
@@ -213,10 +281,11 @@ export class LocalStorageDataStore {
             settings: parsed.settings || {},
             contacts: Array.isArray(parsed.contacts) ? parsed.contacts : [],
             activities: Array.isArray(parsed.activities) ? parsed.activities : [],
+            events: Array.isArray(parsed.events) ? parsed.events : [], // v3 NEW
             sequences: [],
             weeklyThree: [],
           };
-          this._state = (needsMigration(shaped) || needsMigration2to3(shaped))
+          this._state = (needsMigration(shaped) || needsMigration2to3(shaped) || needsMigration3to4(shaped))
             ? migrateToLatest(shaped)
             : { ...shaped, settings: { ...defaultSettings(), ...shaped.settings } };
           this._notify({ type: "all" });
@@ -245,6 +314,11 @@ export class LocalStorageDataStore {
       }
       throw err;
     }
+    // v3: every local write (from ANY method, including the new event
+    // methods) funnels through this one _persist(), so hooking the sync
+    // simulation here (rather than at each individual write call site)
+    // guarantees no write path is ever missed.
+    this._bumpSyncOnWrite();
   }
 
   _notify(event) {
@@ -254,6 +328,60 @@ export class LocalStorageDataStore {
   subscribe(listener) {
     this._listeners.add(listener);
     return () => this._listeners.delete(listener);
+  }
+
+  // ---- v3: sync status (contract.v3.js SyncStatus / subscribeSync) ----
+
+  _notifySync() {
+    for (const listener of this._syncListeners) listener({ ...this._syncStatus });
+  }
+
+  /** Real browser online/offline events drive this mock's honest states. */
+  _handleConnectionChange(isOnline) {
+    if (isOnline) {
+      this._syncStatus = { ...this._syncStatus, connection: "online" };
+      if (this._syncStatus.pendingCount > 0) {
+        this._syncStatus = { ...this._syncStatus, state: "syncing" };
+        this._notifySync();
+        clearTimeout(this._syncTimer);
+        this._syncTimer = setTimeout(() => {
+          const now = nowISO();
+          this._syncStatus = { ...this._syncStatus, state: "synced", pendingCount: 0, lastSyncedAt: now, dataAsOf: now };
+          this._notifySync();
+        }, 600); // a brief, honest "syncing" beat; not a real network round trip (mock)
+      } else {
+        const now = nowISO();
+        this._syncStatus = { ...this._syncStatus, state: "synced", lastSyncedAt: now, dataAsOf: now };
+        this._notifySync();
+      }
+    } else {
+      this._syncStatus = {
+        ...this._syncStatus,
+        connection: "offline",
+        state: this._syncStatus.pendingCount > 0 ? "pending" : "synced",
+      };
+      this._notifySync();
+    }
+  }
+
+  /** Called by every write method. While offline, queues a pending change; while online, the mock "syncs" instantly. */
+  _bumpSyncOnWrite() {
+    if (this._syncStatus.connection === "offline") {
+      this._syncStatus = { ...this._syncStatus, state: "pending", pendingCount: this._syncStatus.pendingCount + 1 };
+    } else {
+      const now = nowISO();
+      this._syncStatus = { ...this._syncStatus, state: "synced", lastSyncedAt: now, dataAsOf: now };
+    }
+    this._notifySync();
+  }
+
+  async getSyncStatus() {
+    return { ...this._syncStatus };
+  }
+
+  subscribeSync(listener) {
+    this._syncListeners.add(listener);
+    return () => this._syncListeners.delete(listener);
   }
 
   /**
@@ -646,11 +774,12 @@ export class LocalStorageDataStore {
     this._notify({ type: "settings" });
     return {
       app: "throughline",
-      schemaVersion: 3, // v2.1
+      schemaVersion: 4, // v3
       exportedAt: nowISO(),
       settings: deepClone(this._state.settings),
       contacts: deepClone(this._state.contacts),
       activities: deepClone(this._state.activities),
+      events: deepClone(this._state.events), // v3 NEW: metadata only, no flyer bytes (ATTACHMENTS_KEY note)
       sequences: [],
       weeklyThree: [],
     };
@@ -659,11 +788,12 @@ export class LocalStorageDataStore {
   _snapshotNow() {
     return {
       app: "throughline",
-      schemaVersion: 3, // v2.1
+      schemaVersion: 4, // v3
       exportedAt: nowISO(),
       settings: deepClone(this._state.settings),
       contacts: deepClone(this._state.contacts),
       activities: deepClone(this._state.activities),
+      events: deepClone(this._state.events), // v3 NEW
       sequences: [],
       weeklyThree: [],
     };
@@ -690,7 +820,7 @@ export class LocalStorageDataStore {
     const needsFix = [];
     const toApply = []; // records to write immediately (added + clean updates)
 
-    const validate = kind === "contact" ? validateContact : validateActivity;
+    const validate = kind === "contact" ? validateContact : kind === "event" ? validateEvent : validateActivity;
 
     for (const [id, incoming] of incomingById) {
       const problems = validate(incoming);
@@ -768,6 +898,17 @@ export class LocalStorageDataStore {
       ACTIVITY_DIFF_FIELDS,
       activityLabel
     );
+    // v3 NEW: events merge the same same-id way. An old v2.1 backup file has
+    // no `events` array at all; `|| []` treats that as "nothing to merge",
+    // never a crash.
+    const eventsResult = this._mergeRecords(
+      "event",
+      this._state.events,
+      Array.isArray(upgradedFile.events) ? upgradedFile.events : [],
+      lastSyncAt,
+      EVENT_DIFF_FIELDS,
+      eventLabel
+    );
 
     // Apply clean adds/updates directly (already validated).
     for (const rec of contactsResult.toApply) {
@@ -779,6 +920,11 @@ export class LocalStorageDataStore {
       const idx = this._state.activities.findIndex((a) => a.id === rec.id);
       if (idx === -1) this._state.activities.push(rec);
       else this._state.activities[idx] = rec;
+    }
+    for (const rec of eventsResult.toApply) {
+      const idx = this._state.events.findIndex((e) => e.id === rec.id);
+      if (idx === -1) this._state.events.push(rec);
+      else this._state.events[idx] = rec;
     }
 
     // Frederick BLOCKER B1 (v2.1): the promise projection is authoritative,
@@ -802,13 +948,14 @@ export class LocalStorageDataStore {
       snapshot,
       incomingContactsById: contactsResult.incomingById,
       incomingActivitiesById: activitiesResult.incomingById,
+      incomingEventsById: eventsResult.incomingById, // v3 NEW
     };
 
     return {
-      added: [...contactsResult.added, ...activitiesResult.added],
-      updated: [...contactsResult.updated, ...activitiesResult.updated],
-      conflicts: [...contactsResult.conflicts, ...activitiesResult.conflicts],
-      needsFix: [...contactsResult.needsFix, ...activitiesResult.needsFix],
+      added: [...contactsResult.added, ...activitiesResult.added, ...eventsResult.added],
+      updated: [...contactsResult.updated, ...activitiesResult.updated, ...eventsResult.updated],
+      conflicts: [...contactsResult.conflicts, ...activitiesResult.conflicts, ...eventsResult.conflicts],
+      needsFix: [...contactsResult.needsFix, ...activitiesResult.needsFix, ...eventsResult.needsFix],
       snapshotFileName,
     };
   }
@@ -819,14 +966,287 @@ export class LocalStorageDataStore {
     this._persist();
     this._lastImport = null;
     this._notify({ type: "all" });
+    this._clearAllAttachments();
+  }
+
+  // ---- v3 (contract.v3.js): events ----
+
+  async listEvents(filter = {}) {
+    this._assertReady();
+    let list = [...this._state.events];
+    if (filter.prong) list = list.filter((e) => Array.isArray(e.prongs) && e.prongs.includes(filter.prong));
+    if (filter.from) list = list.filter((e) => e.eventDate >= filter.from);
+    if (filter.to) list = list.filter((e) => e.eventDate <= filter.to);
+    if (filter.upcomingOnly) list = list.filter((e) => e.eventDate >= todayStr());
+    if (filter.search) {
+      const q = filter.search.toLowerCase();
+      list = list.filter((e) => e.name.toLowerCase().includes(q));
+    }
+    list.sort((a, b) => (a.eventDate < b.eventDate ? -1 : a.eventDate > b.eventDate ? 1 : 0));
+    return deepClone(list);
+  }
+
+  async getEvent(id) {
+    this._assertReady();
+    const e = this._state.events.find((x) => x.id === id);
+    return e ? deepClone(e) : null;
+  }
+
+  async saveEvent(input) {
+    this._assertReady();
+    const now = nowISO();
+    const existingIdx = input.id ? this._state.events.findIndex((e) => e.id === input.id) : -1;
+    let record;
+    if (existingIdx === -1) {
+      record = {
+        ...input,
+        id: input.id || newId(),
+        prongs: Array.isArray(input.prongs) ? input.prongs : [],
+        includedPartnerIds: Array.isArray(input.includedPartnerIds) ? input.includedPartnerIds : [],
+        attendeePartnerIds: Array.isArray(input.attendeePartnerIds) ? input.attendeePartnerIds : [],
+        attendeeNames: input.attendeeNames || "",
+        reminderLeadsMinutes: Array.isArray(input.reminderLeadsMinutes) ? input.reminderLeadsMinutes : [],
+        attendedCount: input.attendedCount ?? null,
+        youngAdultCount: input.youngAdultCount ?? null,
+        notes: input.notes || "",
+        createdAt: now,
+        lastModified: now,
+      };
+      const problems = validateEvent(record);
+      if (problems.length) throw new ValidationError(problems);
+      this._state.events.push(record);
+    } else {
+      const old = this._state.events[existingIdx];
+      record = { ...old, ...input, id: old.id, createdAt: old.createdAt, lastModified: now };
+      const problems = validateEvent(record);
+      if (problems.length) throw new ValidationError(problems);
+      this._state.events[existingIdx] = record;
+    }
+    this._persist();
+    this._notify({ type: "events" });
+    return deepClone(record);
+  }
+
+  /** Hard delete; cascades attachments (metadata + mock bytes). includedPartnerIds/attendeePartnerIds
+   *  need no cascade of their own (they are references TO contacts, not the reverse). */
+  async deleteEvent(id) {
+    this._assertReady();
+    const idx = this._state.events.findIndex((e) => e.id === id);
+    if (idx === -1) throw new Error("Event not found.");
+    this._state.events.splice(idx, 1);
+    this._persist();
+    this._notify({ type: "events" });
+    this._deleteAttachmentsForEvent(id);
+  }
+
+  // ---- v3: event attachments (flyers). MOCK-ONLY storage, see the
+  // ATTACHMENTS_KEY comment at the top of this file: bytes are deliberately
+  // kept OUT of the main STORAGE_KEY blob, matching the contract's "bytes
+  // live in Storage, not in StoreFile" rule, even though this mock's
+  // "Storage" is just a second localStorage key rather than a real bucket. ----
+
+  _readAttachments() {
+    try {
+      const raw = localStorage.getItem(ATTACHMENTS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  _writeAttachments(list) {
+    try {
+      localStorage.setItem(ATTACHMENTS_KEY, JSON.stringify(list));
+    } catch (err) {
+      if (err && (err.name === "QuotaExceededError" || err.code === 22)) {
+        throw new Error("Storage is full. Flyers take real space; remove an old one and try again.");
+      }
+      throw err;
+    }
+  }
+
+  _clearAllAttachments() {
+    try { localStorage.removeItem(ATTACHMENTS_KEY); } catch { /* best effort */ }
+  }
+
+  _deleteAttachmentsForEvent(eventId) {
+    const list = this._readAttachments().filter((a) => a.eventId !== eventId);
+    this._writeAttachments(list);
+  }
+
+  async listEventAttachments(eventId) {
+    this._assertReady();
+    return this._readAttachments()
+      .filter((a) => a.eventId === eventId)
+      .map(({ dataUrl, ...meta }) => deepClone(meta)); // never leak the raw bytes through the metadata list call
+  }
+
+  /**
+   * MOCK: enforces the SAME allowlist/size/count rules the real backend
+   * enforces server-side (F12), so the UI's error states are exercisable
+   * without a live bucket. The real adapter's server-side enforcement is the
+   * actual security control (F12: "never trust the client"); this is a
+   * front-end convenience mirror, documented plainly, not a substitute.
+   */
+  async addEventAttachment(eventId, file) {
+    this._assertReady();
+    const event = this._state.events.find((e) => e.id === eventId);
+    if (!event) throw new Error("Event not found.");
+    if (!EVENT_ATTACHMENT_MIME_ALLOWLIST.includes(file.type)) {
+      throw new Error("PDFs and images only, up to 10 MB.");
+    }
+    if (file.size > EVENT_ATTACHMENT_MAX_BYTES) {
+      throw new Error("PDFs and images only, up to 10 MB.");
+    }
+    const existing = this._readAttachments().filter((a) => a.eventId === eventId);
+    if (existing.length >= EVENT_ATTACHMENT_MAX_COUNT) {
+      throw new Error("Up to 10 flyers per event.");
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("Could not read that file. Try again."));
+      reader.readAsDataURL(file);
+    });
+    const record = {
+      id: newId(),
+      eventId,
+      fileName: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      createdAt: nowISO(),
+      dataUrl, // MOCK-ONLY: stands in for the server-generated stored path + bucket bytes
+    };
+    const list = this._readAttachments();
+    list.push(record);
+    this._writeAttachments(list);
+    this._bumpSyncOnWrite();
+    this._notify({ type: "events" });
+    const { dataUrl: _omit, ...meta } = record;
+    return deepClone(meta);
+  }
+
+  /** MOCK: a data: URL stands in for a real short-lived signed URL (the real
+   *  adapter fetches one from the private Storage bucket per call). */
+  async getEventAttachmentUrl(id) {
+    this._assertReady();
+    const record = this._readAttachments().find((a) => a.id === id);
+    if (!record) throw new Error("That attachment is no longer available.");
+    return record.dataUrl;
+  }
+
+  async deleteEventAttachment(id) {
+    this._assertReady();
+    const list = this._readAttachments();
+    const idx = list.findIndex((a) => a.id === id);
+    if (idx === -1) throw new Error("Attachment not found.");
+    list.splice(idx, 1);
+    this._writeAttachments(list);
+    this._bumpSyncOnWrite();
+    this._notify({ type: "events" });
+  }
+
+  /**
+   * R-B: convert a freehand non-partner attendee name into a tracked Contact
+   * and link it as an event attendee. Creates the Contact via the SAME
+   * validated path as saveContact, then moves the name out of the event's
+   * freehand attendeeNames string into attendeePartnerIds.
+   *
+   * The attendeeNames removal is a simple exact-match split on ", " (comma
+   * space), matching Hubert's own documented backend behavior for this same
+   * operation (backend-spec-v3.md / Frederick's advisory note on
+   * make_attendee_a_partner): a name that legitimately contains ", " (e.g.
+   * "Smith, John") is a known, shared limitation on BOTH sides of the seam,
+   * not a mock shortcut invented here. Kept parity-consistent on purpose so
+   * this mock's edge-case behavior matches what Edelgard's real adapter will
+   * actually do, rather than silently diverging.
+   */
+  async makeAttendeeAPartner(eventId, attendeeName, input) {
+    this._assertReady();
+    const idx = this._state.events.findIndex((e) => e.id === eventId);
+    if (idx === -1) throw new Error("Event not found.");
+    const event = this._state.events[idx];
+
+    const contact = await this.saveContact(input);
+
+    const names = (event.attendeeNames || "").split(", ").map((n) => n.trim()).filter(Boolean);
+    const remaining = names.filter((n) => n.toLowerCase() !== attendeeName.trim().toLowerCase());
+    const updated = {
+      ...event,
+      attendeeNames: remaining.join(", "),
+      attendeePartnerIds: [...new Set([...(event.attendeePartnerIds || []), contact.id])],
+      lastModified: nowISO(),
+    };
+    const problems = validateEvent(updated);
+    if (problems.length) throw new ValidationError(problems);
+    this._state.events[idx] = updated;
+    this._persist();
+    this._notify({ type: "events" });
+    return contact;
+  }
+
+  /**
+   * v3 ADDITIVE, mock-only: stands in for the backend's real
+   * `merge_duplicate_contact` RPC (F4, backend-spec-v3.md), which is where
+   * the real "Yes, it's the same" decision actually executes
+   * (integration-overview-v3.md section 5 step 4). Not part of the frozen
+   * DataStore interface; flagged loudly here and in the build report, same
+   * "extend, never bend" posture as the v1/v2 additive import helpers above.
+   *
+   * Most-recently-updated record wins on FIELDS (contract.v3.js F4 framing);
+   * the union of interactions is kept (every activity attached to the
+   * discarded record is re-pointed at the kept one, deduped); the discarded
+   * record is ARCHIVED, never hard-deleted (mirrors Frederick's SF11 ruling
+   * on the real backend: reversible, not a destructive one-way door).
+   */
+  async mergeDuplicateContact(localId, referenceId) {
+    this._assertReady();
+    const a = this._state.contacts.find((c) => c.id === localId);
+    const b = this._state.contacts.find((c) => c.id === referenceId);
+    if (!a || !b) throw new Error("One of these partners could not be found.");
+    const [keep, discard] = (a.lastModified || "") >= (b.lastModified || "") ? [a, b] : [b, a];
+    const now = nowISO();
+
+    this._state.activities = this._state.activities.map((act) => {
+      if (!Array.isArray(act.contactIds) || !act.contactIds.includes(discard.id)) return act;
+      const nextIds = [...new Set(act.contactIds.map((id) => (id === discard.id ? keep.id : id)))];
+      return { ...act, contactIds: nextIds, lastModified: now };
+    });
+
+    const discardIdx = this._state.contacts.findIndex((c) => c.id === discard.id);
+    this._state.contacts[discardIdx] = {
+      ...discard,
+      status: "archived",
+      archivedReason: "Merged into a kept duplicate partner",
+      archivedAt: now,
+      lastModified: now,
+    };
+    const keepIdx = this._state.contacts.findIndex((c) => c.id === keep.id);
+    this._state.contacts[keepIdx] = { ...keep, lastModified: now };
+
+    this._recomputePromiseProjection(keep.id);
+    this._persist();
+    this._notify({ type: "all" });
+    return deepClone(this._state.contacts[keepIdx]);
   }
 
   // ---- additive, localStorage-adapter-specific import-review helpers ----
   // (see the file-header note; not part of the strict DataStore TS interface)
 
+  /** v3 NEW: routes "contact" | "activity" | "event" to the right live array reference. */
+  _liveListForKind(kind) {
+    if (kind === "contact") return this._state.contacts;
+    if (kind === "event") return this._state.events;
+    return this._state.activities;
+  }
+
   getPendingImportRecord(kind, id) {
     if (!this._lastImport) return null;
-    const map = kind === "contact" ? this._lastImport.incomingContactsById : this._lastImport.incomingActivitiesById;
+    const map = kind === "contact"
+      ? this._lastImport.incomingContactsById
+      : kind === "event"
+        ? this._lastImport.incomingEventsById
+        : this._lastImport.incomingActivitiesById;
     return map && map.has(id) ? deepClone(map.get(id)) : null;
   }
 
@@ -836,7 +1256,7 @@ export class LocalStorageDataStore {
     if (choice === "mine") return; // local is already correct; nothing to write
     const incoming = this.getPendingImportRecord(kind, id);
     if (!incoming) throw new Error("That record is no longer pending.");
-    const list = kind === "contact" ? this._state.contacts : this._state.activities;
+    const list = this._liveListForKind(kind);
     const idx = list.findIndex((r) => r.id === id);
     if (idx === -1) list.push(incoming);
     else list[idx] = incoming;
@@ -844,27 +1264,31 @@ export class LocalStorageDataStore {
     // activity's promise fields or a contact's stale carried-over promise
     // value from the OTHER device. Recompute the projection so it never
     // reflects a value the projection itself did not just compute (one
-    // writer rule, contract INV-9).
-    const affected = kind === "contact" ? [id] : (Array.isArray(incoming.contactIds) ? incoming.contactIds : []);
+    // writer rule, contract INV-9). Events carry no promise projection.
+    const affected = kind === "contact" ? [id] : kind === "event" ? [] : (Array.isArray(incoming.contactIds) ? incoming.contactIds : []);
     for (const cid of affected) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: "all" });
+    this._notify({ type: kind === "event" ? "events" : "all" });
   }
 
   async keepMineInstead(kind, id) {
     this._assertReady();
     if (!this._lastImport) throw new Error("No import is pending review.");
-    const snapshotList = kind === "contact" ? this._lastImport.snapshot.contacts : this._lastImport.snapshot.activities;
+    const snapshotList = kind === "contact"
+      ? this._lastImport.snapshot.contacts
+      : kind === "event"
+        ? (this._lastImport.snapshot.events || [])
+        : this._lastImport.snapshot.activities;
     const mine = snapshotList.find((r) => r.id === id);
     if (!mine) throw new Error("No prior version of that record was found.");
-    const list = kind === "contact" ? this._state.contacts : this._state.activities;
+    const list = this._liveListForKind(kind);
     const idx = list.findIndex((r) => r.id === id);
     if (idx !== -1) list[idx] = deepClone(mine);
     // v2.1: same one-writer safety net as resolveImportConflict above.
-    const affected = kind === "contact" ? [id] : (Array.isArray(mine.contactIds) ? mine.contactIds : []);
+    const affected = kind === "contact" ? [id] : kind === "event" ? [] : (Array.isArray(mine.contactIds) ? mine.contactIds : []);
     for (const cid of affected) this._recomputePromiseProjection(cid);
     this._persist();
-    this._notify({ type: "all" });
+    this._notify({ type: kind === "event" ? "events" : "all" });
   }
 
   async undoImport() {
@@ -873,10 +1297,11 @@ export class LocalStorageDataStore {
     const { snapshot } = this._lastImport;
     this._state = {
       app: "throughline",
-      schemaVersion: 3, // v2.1
+      schemaVersion: 4, // v3
       settings: deepClone(snapshot.settings),
       contacts: deepClone(snapshot.contacts),
       activities: deepClone(snapshot.activities),
+      events: deepClone(snapshot.events || []), // v3 NEW
       sequences: [],
       weeklyThree: [],
     };
