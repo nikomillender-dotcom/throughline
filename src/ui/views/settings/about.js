@@ -9,7 +9,7 @@ export async function mount(main) {
   main.innerHTML = `
     ${backLinkHTML()}
     <h1>About</h1>
-    <p class="meta">Throughline v2 (demo build)</p>
+    <p class="meta">Throughline v3</p>
     <p class="meta">${escapeHtml(COPY.aboutAgeLine)}</p>
     <p class="meta">${escapeHtml(COPY.aboutDisclaimer)}</p>
     <p class="meta">${escapeHtml(COPY.neverStudentDataFooter)}</p>

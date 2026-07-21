@@ -10,7 +10,7 @@ export async function mount(main, ctx) {
 
   main.innerHTML = `
     ${backLinkHTML()}
-    <h1>Calendar</h1>
+    <h1>Calendar & reminders</h1>
     <div class="btn-row">
       <button class="btn btn--tonal" id="export-ics">Export all upcoming follow-ups (.ics)</button>
       <button class="btn btn--tonal" id="export-weekly-ics">Create weekly reminder (.ics)</button>

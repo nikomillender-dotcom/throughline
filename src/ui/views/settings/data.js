@@ -5,7 +5,7 @@ import { backLinkHTML } from "./_shared.js";
 export async function mount(main, ctx) {
   main.innerHTML = `
     ${backLinkHTML()}
-    <h1>Data</h1>
+    <h1>Data & privacy</h1>
     <button class="btn btn--ghost" id="clear-all-btn">Clear all data</button>
 
     <dialog class="confirm-dialog" id="clear-dialog" aria-labelledby="clear-dialog-title" aria-describedby="clear-dialog-desc">
