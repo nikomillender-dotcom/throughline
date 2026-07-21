@@ -1,37 +1,34 @@
-// THE COMPOSITION ROOT. The one file that decides which DataStore adapter
-// the whole app runs against. Every other module receives `ctx.store` and
-// never touches localStorage/JSON/fetch itself (frontend-spec.md section 0
-// and section 9, the write gate).
+// THE COMPOSITION ROOT. The one file that decides which DataStore/AuthStore
+// adapters the whole app runs against. Every other module receives `ctx`
+// and never touches localStorage/JSON/fetch itself (frontend-spec.md
+// section 0 and section 9, the write gate; contract.v3.js extends the gate
+// to require a live session too).
 //
-// MODE SWITCH (integration-overview.md section 5):
-// The default is LOCAL mode (LocalStorageDataStore). Niko's static PWA
-// deploy to a phone has no backend and must remain byte-equivalent in
-// behavior to what he accepted. To activate HTTP mode, set the global
-// window.__THROUGHLINE_CONFIG__ BEFORE this module loads:
+// MODE SWITCH (integration-overview.md section 5), DataStore only:
+// The default is LOCAL mode (LocalStorageDataStore). To activate HTTP mode,
+// set window.__THROUGHLINE_CONFIG__ BEFORE this module loads (see
+// src/store/config.js for the full reference).
 //
-//   <script>
-//     window.__THROUGHLINE_CONFIG__ = {
-//       mode: "http",
-//       apiBase: "http://localhost:4790"
-//     };
-//   </script>
-//
-// See src/store/config.js for the full config reference.
-//
-// v2 ROUTER NOTE (frontend-spec-v2.md section 11): #/partners/:id now mounts
-// the character card (was the edit form); #/partners/:id/edit mounts the
-// form; #/capture is retired. parseHash now splits the query string off
-// BEFORE using a param as an id (Frederick WATCH 14: the v1 parseHash glued
-// "?focus=history" onto the id instead of dropping it).
-
+// v3 AUTH (frontend-spec-v3.md, THL-CONTRACT-v3): AuthStore is a SEPARATE,
+// ALWAYS-ON gate layered on top of whichever DataStore mode is active.
+// MockAuthStore stands in for Edelgard's real SupabaseAuthStore; nothing
+// else in this file (or any screen) imports MockAuthStore directly except
+// this one composition-root wire, matching the same seam discipline as the
+// DataStore. The v2.1 email/password HTTP-mode login screen (showLoginForm)
+// is RETIRED this round: THL-CONTRACT-v3 mandates username-only auth with
+// no email field anywhere, which supersedes that old ad hoc screen outright
+// (a contract-driven removal, not a scope-creep decision; flagged loudly in
+// the build report).
 import { STORE_MODE, API_BASE } from "./store/config.js";
 import { LocalStorageDataStore } from "./store/localStorageDataStore.js";
 import { HttpDataStore } from "./store/httpDataStore.js";
+import { MockAuthStore } from "./store/mockAuthStore.js";
 import { mountAnnouncer, announce } from "./ui/components/announcer.js";
 import { renderNav } from "./ui/components/nav.js";
 import { mountAddMenu, closeAddMenu } from "./ui/components/addMenu.js";
-import { APP_NAME } from "./ui/constants.js";
-import { escapeHtml } from "./ui/dom.js";
+import { mountSyncChip, refreshSyncChipDisplay } from "./ui/components/syncChip.js";
+import { APP_NAME, CONTEXTUAL_ACTION } from "./ui/constants.js";
+import { escapeHtml, isDesktopWidth, watchDesktopBreakpoint } from "./ui/dom.js";
 
 import * as todayView from "./ui/views/today.js";
 import * as partnersView from "./ui/views/partners.js";
@@ -42,6 +39,13 @@ import * as activityFormView from "./ui/views/activityForm.js";
 import * as activityNoteView from "./ui/views/activityNote.js";
 import * as logView from "./ui/views/log.js";
 import * as onboardingView from "./ui/views/onboarding.js";
+import * as eventsView from "./ui/views/events.js";
+import * as eventFormView from "./ui/views/eventForm.js";
+import * as eventCardView from "./ui/views/eventCard.js";
+import * as migrationReviewView from "./ui/views/migrationReview.js";
+import * as signInView from "./ui/views/auth/signIn.js";
+import * as signUpView from "./ui/views/auth/signUp.js";
+import * as resetView from "./ui/views/auth/reset.js";
 
 import * as settingsLandingView from "./ui/views/settings/landing.js";
 import * as settingsBackupView from "./ui/views/settings/backup.js";
@@ -52,8 +56,12 @@ import * as settingsSupportRanksView from "./ui/views/settings/supportRanks.js";
 import * as settingsInstallView from "./ui/views/settings/install.js";
 import * as settingsDataView from "./ui/views/settings/data.js";
 import * as settingsAboutView from "./ui/views/settings/about.js";
+import * as settingsAccountView from "./ui/views/settings/account.js"; // v3 NEW
+import * as settingsRecoveryPinView from "./ui/views/settings/recoveryPin.js"; // v3 NEW
 
 const SETTINGS_PAGES = {
+  account: settingsAccountView, // v3 NEW
+  "recovery-pin": settingsRecoveryPinView, // v3 NEW
   backup: settingsBackupView,
   calendar: settingsCalendarView,
   name: settingsNameView,
@@ -64,19 +72,26 @@ const SETTINGS_PAGES = {
   about: settingsAboutView,
 };
 
-// Construct the adapter based on the mode config
+const AUTH_ROUTES = { signin: signInView, signup: signUpView, reset: resetView };
+
+// Construct the adapter based on the mode config (DataStore only; AuthStore
+// is always the mock this round, see the file-header note).
 const store =
   STORE_MODE === "http"
     ? new HttpDataStore(API_BASE)
     : new LocalStorageDataStore();
+const authStore = new MockAuthStore();
 
 const ctx = {
   store,
+  authStore,
   announce,
   navigate(hash) {
     window.location.hash = hash;
   },
   settings: null,
+  session: null, // AccountInfo | null, kept current by authStore.subscribeAuth
+  pendingMigration: null, // set by signIn.js right before navigating to #/migration-review
   suppressAutoRefresh: false,
   async withLocalMutation(fn) {
     ctx.suppressAutoRefresh = true;
@@ -87,6 +102,20 @@ const ctx = {
       // inside the write methods) is not mistaken for an external change.
       setTimeout(() => { ctx.suppressAutoRefresh = false; }, 0);
     }
+  },
+  /** v3: called once by signUp.js's vault beat, right before it navigates to
+   *  Today, to seed the migration-detection baseline for THIS brand-new
+   *  account (a clean upload, per frontend-spec-v3.md section 4). */
+  async completeSignup() {
+    const account = await authStore.getSession();
+    if (!account) return;
+    await authStore.markSeeded(account.username);
+    const { saveReferenceSnapshot } = await import("./store/migrationMock.js");
+    const [contacts, archived] = await Promise.all([
+      store.listContacts({ status: "active" }),
+      store.listContacts({ status: "archived" }),
+    ]);
+    saveReferenceSnapshot(account.username, [...contacts, ...archived]);
   },
   deferredInstallPrompt: null,
   isStandalone() {
@@ -103,6 +132,8 @@ const routes = {
   partners: partnersView,
   log: logView,
   onboarding: onboardingView,
+  events: eventsView,
+  "migration-review": migrationReviewView,
 };
 
 let currentUnmount = null;
@@ -135,6 +166,12 @@ function resolveRoute(route, params, query) {
     if (query.restore === "1") return { mod: partnerFormView, params: [params[0]] };
     return { mod: partnerCardView, params: [params[0]] };
   }
+  if (route === "events") {
+    if (params.length === 0) return { mod: eventsView, params: [] };
+    if (params[0] === "new") return { mod: eventFormView, params: ["new"] };
+    if (params[1] === "edit") return { mod: eventFormView, params: [params[0]] };
+    return { mod: eventCardView, params: [params[0]] };
+  }
   if (route === "interaction" && params[0] === "new") {
     return { mod: interactionFormView, params: [] };
   }
@@ -151,15 +188,65 @@ function resolveRoute(route, params, query) {
   return { mod: routes[route] || todayView, params };
 }
 
+/** v3 (section 5.2, N3): the desktop contextual action button's per-page
+ *  label + destination. Returns null where no contextual action makes sense
+ *  (Settings, forms, auth, onboarding, migration review). */
+function computeContextualAction(route, mod, params) {
+  if (route === "today") return CONTEXTUAL_ACTION.today;
+  if (route === "partners") {
+    if (mod === partnerCardView) return { label: CONTEXTUAL_ACTION["partner-card"].label, href: CONTEXTUAL_ACTION["partner-card"].hrefFor(params[0]) };
+    return CONTEXTUAL_ACTION.partners;
+  }
+  if (route === "events") return CONTEXTUAL_ACTION.events;
+  if (route === "log") return CONTEXTUAL_ACTION.log;
+  return null;
+}
+
 async function dispatch() {
   const { route, params, query } = parseHash();
   const main = document.getElementById("app-main");
   const header = document.getElementById("app-header-wrap");
   const navWrap = document.getElementById("nav-wrap");
+  const listRail = document.getElementById("desktop-list-rail");
 
   // A route change always closes the Add pop-menu first (defensive; in the
   // normal flow the menu already closes itself before navigating).
   closeAddMenu();
+
+  // ---- v3 auth gate (contract.v3.js: "Signed-out, the app renders ONLY
+  // the auth screens"). Checked BEFORE anything else, including the "more"
+  // bookmark redirect and the onboarding gate, both of which assume a live
+  // session. ----
+  if (!ctx.session) {
+    if (!AUTH_ROUTES[route]) {
+      window.location.hash = "#/signin";
+      return;
+    }
+    if (currentUnmount) {
+      try { currentUnmount(); } catch { /* view had nothing to clean up */ }
+      currentUnmount = null;
+    }
+    header.style.display = "none";
+    navWrap.style.display = "none";
+    navWrap.innerHTML = "";
+    listRail.innerHTML = "";
+    document.title = `${route === "signup" ? "Create your account" : route === "reset" ? "Reset your password" : "Sign in"} · ${APP_NAME}`;
+    main.innerHTML = "";
+    const unmount = await AUTH_ROUTES[route].mount(main, ctx, params, { query });
+    currentUnmount = typeof unmount === "function" ? unmount : null;
+    const h1 = main.querySelector("h1");
+    if (h1) { h1.setAttribute("tabindex", "-1"); h1.focus(); }
+    return;
+  }
+
+  // Signed in: signin/reset are dead ends once authed (redirect home).
+  // #/signup is DELIBERATELY excluded: its own beat-2 vault reveal needs to
+  // keep rendering for exactly one screen even though signUp() already
+  // established the session (see signUp.js's file header for why).
+  if (route === "signin" || route === "reset") {
+    window.location.hash = "#/today";
+    return;
+  }
 
   // Kind to old bookmarks (section 8): #/more -> #/settings.
   if (route === "more") {
@@ -169,7 +256,7 @@ async function dispatch() {
 
   // Gate: unonboarded users land on onboarding first, no matter what hash they hit,
   // except onboarding itself and the always-available skip target.
-  if (route !== "onboarding" && !ctx.settings.onboardedAt) {
+  if (route !== "onboarding" && route !== "migration-review" && !ctx.settings.onboardedAt) {
     window.location.hash = "#/onboarding";
     return;
   }
@@ -181,15 +268,31 @@ async function dispatch() {
 
   header.style.display = route === "onboarding" ? "none" : "";
   navWrap.style.display = route === "onboarding" ? "none" : "";
-  navWrap.innerHTML = route === "onboarding" ? "" : renderNav(route);
-
-  document.title = `${titleFor(route)} · ${APP_NAME}`;
 
   const { mod, params: mountParams } = resolveRoute(route, params, query);
+  const contextualAction = route === "onboarding" ? null : computeContextualAction(route, mod, mountParams);
+  navWrap.innerHTML = route === "onboarding" ? "" : renderNav(route, { addMenuOpen: false, contextualAction, account: ctx.session });
+  refreshSyncChipDisplay(); // repaint the freshly-rendered rail's sync dot immediately
+
+  document.title = `${titleFor(route)} · ${APP_NAME}`;
 
   main.innerHTML = "";
   const unmount = await mod.mount(main, ctx, mountParams, { query });
   currentUnmount = typeof unmount === "function" ? unmount : null;
+
+  // v3 (section 5.4/5.6): the desktop master-detail list rail, populated by
+  // whichever section owns it; cleared for every other route. Each
+  // mountListRail() itself no-ops (and clears) below the desktop breakpoint,
+  // so this call is always safe to make.
+  if (route === "partners") {
+    await partnersView.mountListRail(listRail, ctx, mod === partnerCardView ? mountParams[0] : null);
+  } else if (route === "events") {
+    await eventsView.mountListRail(listRail, ctx, mod === eventCardView ? mountParams[0] : null);
+  } else if (route === "settings") {
+    await settingsLandingView.mountListRail(listRail, ctx, params[0] || null);
+  } else {
+    listRail.innerHTML = "";
+  }
 
   // Move focus to the new screen's heading for predictable, non-jarring
   // navigation (never leaves focus stranded on the old tab link).
@@ -206,84 +309,25 @@ function titleFor(route) {
     partners: "Partners",
     interaction: "Log an interaction",
     activity: "Activity",
-    log: "Activity log",
+    log: "Archive",
+    events: "Events",
     settings: "Settings",
     onboarding: "Welcome",
+    "migration-review": "Review your data",
   }[route] || "Throughline";
-}
-
-function updateBackupChip() {
-  const chip = document.getElementById("backup-chip");
-  if (!chip) return;
-  if (!ctx.settings.lastBackupAt) {
-    chip.textContent = "Last backup: never";
-    return;
-  }
-  const days = Math.floor((Date.now() - new Date(ctx.settings.lastBackupAt).getTime()) / 86400000);
-  chip.textContent = days === 0 ? "Last backup: today" : `Last backup: ${days} day${days === 1 ? "" : "s"} ago`;
 }
 
 async function refreshSettingsAndChip() {
   ctx.settings = await store.getSettings();
-  updateBackupChip();
 }
 
-// ---- Login UI (HTTP mode only) ----
+async function boot() {
+  const bootEl = document.getElementById("boot-state");
 
-function showLoginForm(bootEl) {
-  bootEl.innerHTML = "";
-  bootEl.setAttribute("role", "form");
-  bootEl.setAttribute("aria-label", "Log in to Throughline");
-  bootEl.className = "login-form-wrap";
-  bootEl.innerHTML = `
-    <div class="login-form">
-      <h1>Throughline</h1>
-      <p>Log in to get started.</p>
-      <div class="field">
-        <label for="login-email">Email</label>
-        <input type="email" id="login-email" autocomplete="email" required>
-      </div>
-      <div class="field">
-        <label for="login-password">Password</label>
-        <input type="password" id="login-password" autocomplete="current-password" required>
-      </div>
-      <div id="login-error" class="field__error" role="alert"></div>
-      <button class="btn btn--primary" id="login-submit" type="button">Log in</button>
-    </div>
-  `;
-
-  const emailInput = bootEl.querySelector("#login-email");
-  const passwordInput = bootEl.querySelector("#login-password");
-  const submitBtn = bootEl.querySelector("#login-submit");
-  const errorEl = bootEl.querySelector("#login-error");
-
-  async function doLogin() {
-    errorEl.textContent = "";
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Logging in...";
-    try {
-      await store.login(emailInput.value.trim(), passwordInput.value);
-      // Login succeeded; proceed to bootstrap
-      bootEl.innerHTML = '<p role="status" aria-live="polite">Throughline is opening...</p>';
-      bootEl.className = "boot-state";
-      bootEl.removeAttribute("aria-label");
-      await continueBootAfterAuth(bootEl);
-    } catch (err) {
-      errorEl.textContent = err.message || "Could not log in. Check your email and password.";
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Log in";
-      emailInput.focus();
-    }
-  }
-
-  submitBtn.addEventListener("click", doLogin);
-  bootEl.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") doLogin();
-  });
-  emailInput.focus();
-}
-
-async function continueBootAfterAuth(bootEl) {
+  // The DataStore hydrates local-first, REGARDLESS of auth state: this
+  // device's local cache is what the migration check diffs against the
+  // instant a session appears, and the v2.1-shipped local mode never
+  // depended on auth in the first place.
   await store.init();
 
   if (store.hydrateNotice) {
@@ -294,102 +338,62 @@ async function continueBootAfterAuth(bootEl) {
     document.body.insertBefore(notice, document.body.firstChild);
   }
 
-  // v2 leftover 5.1: one-time dismissible migration-result panel (HTTP only).
-  // Shows after first-login migration if the server migrated trial data.
-  if (store.lastMigrationResult) {
-    const migPanel = document.createElement("div");
-    migPanel.className = "nudge-card";
-    migPanel.setAttribute("role", "status");
-    const r = store.lastMigrationResult.result;
-    // Handles both counts (numbers, per Frederick B1) and legacy arrays
-    const val = (v) => typeof v === "number" ? v : (Array.isArray(v) ? v.length : 0);
-    const counts = [];
-    if (val(r.added)) counts.push(`${val(r.added)} added`);
-    if (val(r.updated)) counts.push(`${val(r.updated)} updated`);
-    if (val(r.conflicts)) counts.push(`${val(r.conflicts)} conflicts`);
-    if (val(r.needsFix)) counts.push(`${val(r.needsFix)} need review`);
-    const summary = counts.length ? ` (${counts.join(", ")})` : "";
-    migPanel.innerHTML =
-      `<p>We brought your trial data over${escapeHtml(summary)}.</p>` +
-      `<button class="btn btn--sm" id="dismiss-migration">Got it</button>`;
-    document.body.insertBefore(migPanel, document.body.firstChild);
-    document.getElementById("dismiss-migration").addEventListener("click", () => {
-      migPanel.remove();
-      store.acknowledgeMigration();
-    });
-  }
-
-  ctx.settings = await store.getSettings();
+  ctx.session = await authStore.getSession();
+  ctx.settings = ctx.session ? await store.getSettings() : null;
 
   bootEl.remove();
   document.getElementById("app-root").style.display = "";
 
   mountAnnouncer(document.getElementById("live-region"));
   mountAddMenu(document.getElementById("add-menu-root"), ctx);
-  updateBackupChip();
+  await mountSyncChip(document.getElementById("sync-chip-root"), store);
 
   window.addEventListener("hashchange", dispatch);
   await dispatch();
 
-  store.subscribe((event) => {
+  store.subscribe(() => {
     refreshSettingsAndChip();
     if (ctx.suppressAutoRefresh) return;
     dispatch();
   });
 
+  // Every session change (sign-in, sign-up, sign-out, a future session
+  // expiry) flips ctx.session/ctx.settings here, so the SAME router that
+  // gates Signed-out -> auth-only also gates the reverse transition, with
+  // no separate code path to keep in sync.
+  //
+  // EXCEPTION, deliberate: while the CURRENT hash is #/signin or #/signup,
+  // this callback updates state but does NOT also call dispatch(). Both of
+  // those screens already drive their own explicit ctx.navigate() after
+  // sign-in success (signIn.js runs its own migration-detection logic
+  // first) or after the sign-up vault beat is dismissed (signUp.js). If
+  // this generic callback also auto-dispatched at the exact moment the
+  // session flips (a real race: MockAuthStore's synchronous _notify() call
+  // resolves BEFORE signIn()'s own returned promise, so this callback's
+  // continuation runs first), the router would independently redirect
+  // #/signin -> #/today a beat before signIn.js's own navigate() call
+  // lands, producing a visible flash through Today before the real
+  // destination (#/today OR #/migration-review) settles, and would
+  // outright stomp signUp.js's in-memory vault-reveal beat (which never
+  // changes the hash on purpose; see that file's header). Sign-OUT, from
+  // any other screen, is UNAFFECTED and still auto-redirects correctly.
+  authStore.subscribeAuth(async (account) => {
+    ctx.session = account;
+    ctx.settings = account ? await store.getSettings() : null;
+    const currentRoute = parseHash().route;
+    if (currentRoute === "signin" || currentRoute === "signup") return;
+    dispatch();
+  });
+
+  // v3 (section 5): a live window resize across the desktop breakpoint
+  // reflows correctly, not just a fresh boot at a given width. Every view
+  // that reads isDesktopWidth() at mount time (today/partners/events/
+  // settings/partnerCard) gets a clean re-mount here rather than each
+  // wiring its own resize listener.
+  watchDesktopBreakpoint(() => dispatch());
+
   setupInstallPrompt();
   registerServiceWorker();
-}
-
-async function boot() {
-  const bootEl = document.getElementById("boot-state");
-
-  if (STORE_MODE === "http") {
-    // HTTP mode: check if already authenticated (cookie from a previous
-    // session). If yes, proceed to bootstrap. If not, show login form.
-    try {
-      const user = await store.me();
-      if (user) {
-        await continueBootAfterAuth(bootEl);
-      } else {
-        showLoginForm(bootEl);
-      }
-    } catch {
-      showLoginForm(bootEl);
-    }
-  } else {
-    // Local mode: original boot path, unchanged
-    await store.init();
-
-    if (store.hydrateNotice) {
-      const notice = document.createElement("div");
-      notice.className = "nudge-card";
-      notice.setAttribute("role", "status");
-      notice.innerHTML = `<p>${escapeHtml(store.hydrateNotice)}</p>`;
-      document.body.insertBefore(notice, document.body.firstChild);
-    }
-
-    ctx.settings = await store.getSettings();
-
-    bootEl.remove();
-    document.getElementById("app-root").style.display = "";
-
-    mountAnnouncer(document.getElementById("live-region"));
-    mountAddMenu(document.getElementById("add-menu-root"), ctx);
-    updateBackupChip();
-
-    window.addEventListener("hashchange", dispatch);
-    await dispatch();
-
-    store.subscribe((event) => {
-      refreshSettingsAndChip();
-      if (ctx.suppressAutoRefresh) return;
-      dispatch();
-    });
-
-    setupInstallPrompt();
-    registerServiceWorker();
-  }
 }
 
 function setupInstallPrompt() {
