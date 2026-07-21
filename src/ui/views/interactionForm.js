@@ -25,6 +25,15 @@ import { promisePromptDialog } from "../components/promisePrompt.js";
 
 export async function mount(main, ctx, params, opts = {}) {
   const preselectedId = opts.query?.contactId || null;
+  // v3 ADDITIVE (frontend-spec-v3.md section 6.2, "linked interactions"):
+  // when arriving from an event card's "Log an interaction here", the
+  // saved activity's eventTag is the EVENT's name instead of the contact's
+  // own eventTag, so it later shows up in that event's linked-interactions
+  // list (Activity has no formal eventId in the frozen v2.1 contract; the
+  // existing free-text eventTag field IS the bridge, matching the same
+  // mechanism already used for "where you met" tagging elsewhere).
+  // Absent (the normal case), behavior is byte-identical to before.
+  const eventTagOverride = opts.query?.eventTag ? decodeURIComponent(opts.query.eventTag) : null;
   const activeContacts = await ctx.store.listContacts({ status: "active" });
   const settings = await ctx.store.getSettings();
 
@@ -169,7 +178,7 @@ export async function mount(main, ctx, params, opts = {}) {
         date: today,
         title,
         prong: contact.prong,
-        eventTag: contact.eventTag || "",
+        eventTag: eventTagOverride || contact.eventTag || "",
         deliverableCode: null,
         preEts: false,
         status: "completed",

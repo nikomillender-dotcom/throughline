@@ -5,12 +5,13 @@
 import { COPY } from "../copy.js";
 import { PRONG_META, STAGE_LABELS, ACTIVITY_STATUS_LABELS, DROP_REASONS } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
-import { escapeHtml, collapseAndRemove } from "../dom.js";
+import { escapeHtml, collapseAndRemove, isDesktopWidth } from "../dom.js";
 import { wirePressMenu } from "../components/pressMenu.js";
 import { confirmDialog } from "../components/confirmDialog.js";
 import { rankBadgeHTML } from "../components/rankBadge.js";
 import { formatDisplayDate, todayStr } from "../../store/dateUtil.js";
 import { computeSupportRank, RANK_ORDER, POINTS_PER_RANK } from "../../store/supportRank.js";
+import { startingPointDays, rhythmPhrase } from "../../store/cadence.js";
 
 // v2.1 (section 5.1): the rank bar now leads with the shared circular
 // rankBadge component (identical to the one on the partner row) instead of
@@ -49,7 +50,15 @@ function rankBarHTML(rank, pointsInRank, pointsToNext) {
     </div>`;
 }
 
-function infoRowsHTML(contact) {
+/**
+ * v3 (frontend-spec-v3.md section 5.5): "show EVERY field we collect,
+ * above the interaction history... if a field is empty, omit its row."
+ * This is the DESKTOP richer character card; per section 8 the phone
+ * screen stays exactly as shipped, so the extra rows (Times contacted,
+ * Next follow-up + rhythm, Description) are added ONLY at desktop width,
+ * gated by isDesktopWidth(). Layout only, no rank/promise rule changes.
+ */
+function infoRowsHTML(contact, desktopExtras) {
   const rows = [];
   if (contact.contactName) rows.push({ label: "Contact", value: escapeHtml(contact.contactName) });
   if (contact.jobTitle) rows.push({ label: "Job title", value: escapeHtml(contact.jobTitle) });
@@ -58,9 +67,23 @@ function infoRowsHTML(contact) {
     value: `<span class="chip chip--prong-${contact.prong}">${PRONG_ICON[contact.prong]()}${escapeHtml(PRONG_META[contact.prong].label)}</span>`,
   });
   rows.push({ label: "Stage", value: `<span class="chip chip--muted">${escapeHtml(STAGE_LABELS[contact.stage])}</span>` });
-  if (contact.eventTag) rows.push({ label: "Event met at", value: escapeHtml(contact.eventTag) });
+  if (contact.eventTag) rows.push({ label: "Where we met", value: escapeHtml(contact.eventTag) });
   if (contact.email) rows.push({ label: "Email", value: `<a href="mailto:${encodeURIComponent(contact.email)}">${escapeHtml(contact.email)}</a>` });
   if (contact.phone) rows.push({ label: "Phone", value: `<a href="tel:${escapeHtml(contact.phone)}">${escapeHtml(contact.phone)}</a>` });
+
+  if (desktopExtras) {
+    const { timesContacted, lastContactedDisplay, nextFollowUpDisplay, rhythmLabel, description } = desktopExtras;
+    if (timesContacted > 0) {
+      rows.push({
+        label: "Times contacted",
+        value: `<b class="num">${timesContacted}</b>${lastContactedDisplay ? `, last on ${escapeHtml(lastContactedDisplay)}` : ""}`,
+      });
+    }
+    if (nextFollowUpDisplay) {
+      rows.push({ label: "Next follow-up", value: `${escapeHtml(nextFollowUpDisplay)} &middot; rhythm ${escapeHtml(rhythmLabel)}` });
+    }
+    if (description) rows.push({ label: "Description", value: escapeHtml(description) });
+  }
 
   return `
     <dl class="card-info">
@@ -158,6 +181,19 @@ export async function mount(main, ctx, params, opts = {}) {
     }
   }
 
+  let desktopExtras = null;
+  if (isDesktopWidth()) {
+    const settingsForRhythm = settings;
+    const days = startingPointDays(contact, settingsForRhythm.cadenceDefaults);
+    desktopExtras = {
+      timesContacted: visibleHistory.length,
+      lastContactedDisplay: visibleHistory[0] ? formatDisplayDate(visibleHistory[0].date) : null,
+      nextFollowUpDisplay: contact.status === "active" && contact.nextFollowUpDate ? formatDisplayDate(contact.nextFollowUpDate) : null,
+      rhythmLabel: rhythmPhrase(days),
+      description: contact.notes,
+    };
+  }
+
   main.innerHTML = `
     <div class="card-header">
       <h1>${escapeHtml(contact.org)}</h1>
@@ -173,7 +209,7 @@ export async function mount(main, ctx, params, opts = {}) {
       </div>
     </div>
 
-    ${infoRowsHTML(contact)}
+    ${infoRowsHTML(contact, desktopExtras)}
 
     <section class="rank-section" aria-label="Support rank">
       ${rankBarHTML(rank, pointsInRank, pointsToNext)}

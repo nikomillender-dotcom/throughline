@@ -9,10 +9,12 @@ import { COPY } from "../copy.js";
 import { PRONG_META, STAGE_LABELS, SORT_OPTIONS } from "../constants.js";
 import { PRONG_ICON, icons } from "../components/icons.js";
 import { rankBadgeHTML } from "../components/rankBadge.js";
-import { escapeHtml } from "../dom.js";
+import { escapeHtml, isDesktopWidth } from "../dom.js";
 import { wirePressMenu } from "../components/pressMenu.js";
+import { mountFilterSortPopup } from "../components/filterSortPopup.js";
 import { formatDisplayDate, todayStr, isBefore, daysBetween } from "../../store/dateUtil.js";
 import { computeSupportRank } from "../../store/supportRank.js";
+import { RANK_ORDER } from "../../store/supportRank.js";
 
 /**
  * v2 section 3.4: compute interaction counts + latest-interaction dates ONCE
@@ -88,6 +90,31 @@ function sortContacts(list, sortKey, countMap, latestMap) {
 }
 
 export async function mount(main, ctx) {
+  // v3 (frontend-spec-v3.md section 5.4): SELF-CAUGHT BUG, logged to the
+  // build report. The desktop list-rail (mountListRail, below) already
+  // shows the full searchable/filterable list in its own column; without
+  // this early return, the bare #/partners route ALSO rendered this
+  // function's full PHONE markup (a second "Add a partner" button, its own
+  // search field, the chip filter rows, the sort/event selects, AND the
+  // row list a second time) into the main content pane, caught visually in
+  // final_shots.js's desktop screenshot pass. The phone code path below is
+  // completely untouched (section 8); only a bare, unselected #/partners at
+  // desktop width takes this branch instead. Deliberately NOT auto-
+  // selecting the first partner (a real master-detail option): that would
+  // make the router silently navigate on its own the moment you land on
+  // the list, a surprising side effect for back/forward and deep links.
+  // Framed instead as a calm prompt, matching how Slack/Gmail's own
+  // master-detail panes handle "nothing selected yet."
+  if (isDesktopWidth()) {
+    main.innerHTML = `
+      <h1 class="visually-hidden">Partners</h1>
+      <div class="empty-state empty-state--centered">
+        ${icons.people()}
+        <h2>Select a partner from the list</h2>
+      </div>`;
+    return;
+  }
+
   const state = {
     search: "",
     prong: "all",
@@ -306,4 +333,113 @@ export async function mount(main, ctx) {
   }
 
   await renderList();
+}
+
+// ============================================================================
+// v3 (frontend-spec-v3.md section 5.4): the desktop master-detail list rail.
+// A COMPLETELY SEPARATE render path from mount() above, on purpose: the
+// phone screen above is untouched (section 8, "do not restyle the shipped
+// v2.1 phone app"), and desktop gets the condensed ONE Filter + ONE Sort
+// popup instead of the phone's chip-row + selects (Niko: the old app had
+// too many filter buttons). Populated by app.js whenever the top-level
+// route is "partners" at desktop width; cleared otherwise.
+// ============================================================================
+
+function railRowHTML(c, rank, activeId) {
+  const isActive = c.id === activeId;
+  return `
+    <li class="listrow${isActive ? " listrow--on" : ""}">
+      <a href="#/partners/${c.id}" ${isActive ? 'aria-current="page"' : ""} class="listrow__link">
+        ${rankBadgeHTML(rank, { size: 24 })}
+        <span class="listrow__text">
+          <span class="listrow__name">${escapeHtml(c.contactName || c.org)}</span>
+          <span class="meta">${escapeHtml(c.org)}</span>
+        </span>
+      </a>
+    </li>`;
+}
+
+export async function mountListRail(root, ctx, activeId) {
+  if (!isDesktopWidth()) { root.innerHTML = ""; return; }
+
+  const [contacts, activities, archivedActivities, settingsNow] = await Promise.all([
+    ctx.store.listContacts({ status: "active" }),
+    ctx.store.listActivities(),
+    ctx.store.listActivities({ archived: true }),
+    ctx.store.getSettings(),
+  ]);
+  const activitiesByContact = buildActivitiesByContact([...activities, ...archivedActivities]);
+  const today = todayStr();
+  const withRanks = contacts.map((c) => ({
+    contact: c,
+    rank: computeSupportRank(c, activitiesByContact.get(c.id) || [], settingsNow, today).rank,
+  }));
+  const employers = [...new Set(contacts.map((c) => c.org).filter(Boolean))].sort();
+
+  const state = { search: "", filters: { Rank: [], Date: [], "Place of employment": [] }, sort: "rank", direction: "desc" };
+
+  root.innerHTML = `
+    <div class="field"><input type="search" id="rail-partner-search" placeholder="Search partners" aria-label="Search partners"></div>
+    <div id="rail-partner-fs"></div>
+    <ul class="partner-list" id="rail-partner-list"></ul>
+  `;
+
+  mountFilterSortPopup({
+    root: root.querySelector("#rail-partner-fs"),
+    filterGroups: [
+      { group: "Rank", options: RANK_ORDER.map((r) => ({ value: r, label: r })) },
+      { group: "Date", options: [{ value: "overdue", label: "Overdue" }, { value: "today", label: "Due today" }, { value: "upcoming", label: "Upcoming" }] },
+      { group: "Place of employment", options: employers.slice(0, 40).map((e) => ({ value: e, label: e })) },
+    ],
+    sortOptions: [
+      { value: "rank", label: COPY.sortByRank },
+      { value: "date", label: COPY.sortByDate },
+      { value: "employer", label: COPY.sortByEmployer },
+    ],
+    defaultSort: "rank",
+    onChange: (next) => {
+      state.filters = next.filters;
+      state.sort = next.sort;
+      state.direction = next.direction;
+      renderRailList();
+    },
+  });
+
+  root.querySelector("#rail-partner-search").addEventListener("input", (e) => { state.search = e.target.value; renderRailList(); });
+
+  function applyFilters(list) {
+    let out = list;
+    const q = state.search.trim().toLowerCase();
+    if (q) out = out.filter(({ contact: c }) => c.org.toLowerCase().includes(q) || c.contactName.toLowerCase().includes(q));
+    if (state.filters.Rank?.length) out = out.filter(({ rank }) => state.filters.Rank.includes(rank));
+    if (state.filters["Place of employment"]?.length) out = out.filter(({ contact: c }) => state.filters["Place of employment"].includes(c.org));
+    if (state.filters.Date?.length) {
+      out = out.filter(({ contact: c }) => {
+        if (!c.nextFollowUpDate) return false;
+        const bucket = c.nextFollowUpDate < today ? "overdue" : c.nextFollowUpDate === today ? "today" : "upcoming";
+        return state.filters.Date.includes(bucket);
+      });
+    }
+    return out;
+  }
+
+  function applySort(list) {
+    const arr = [...list];
+    const dir = state.direction === "asc" ? 1 : -1;
+    arr.sort((a, b) => {
+      let cmp;
+      if (state.sort === "rank") cmp = RANK_ORDER.indexOf(a.rank) - RANK_ORDER.indexOf(b.rank);
+      else if (state.sort === "employer") cmp = a.contact.org.localeCompare(b.contact.org);
+      else cmp = (a.contact.nextFollowUpDate || "9999") < (b.contact.nextFollowUpDate || "9999") ? -1 : 1;
+      return cmp * dir;
+    });
+    return arr;
+  }
+
+  function renderRailList() {
+    const filtered = applySort(applyFilters(withRanks));
+    root.querySelector("#rail-partner-list").innerHTML =
+      filtered.map(({ contact, rank }) => railRowHTML(contact, rank, activeId)).join("") || `<li class="meta">No partners match.</li>`;
+  }
+  renderRailList();
 }
