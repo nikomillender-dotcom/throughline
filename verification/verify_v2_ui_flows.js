@@ -10,7 +10,7 @@ const path = require("path");
 const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 let failures = 0;
 function check(label, cond) {

@@ -11,7 +11,7 @@ const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const consoleErrors = [];
 const log = (...args) => console.log(...args);

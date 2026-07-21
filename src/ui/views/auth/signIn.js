@@ -11,7 +11,7 @@
 // restored session skips this entirely on purpose: reconciliation is an
 // explicit sign-in event, not something to re-litigate on every reload.
 import { COPY } from "../../copy.js";
-import { escapeHtml } from "../../dom.js";
+import { escapeHtml, showFieldError } from "../../dom.js";
 import { detectMigrationCandidates, readReferenceSnapshot, saveReferenceSnapshot } from "../../../store/migrationMock.js";
 
 function errorMessageFor(code) {
@@ -20,7 +20,14 @@ function errorMessageFor(code) {
   return COPY.authUnknown;
 }
 
-export async function mount(main, ctx) {
+export async function mount(main, ctx, params, { query } = {}) {
+  // Niko's UX ruling, v3 trial-fix round: account creation lands here (not
+  // straight into the app) with ?created=1, so the confirmation moment is
+  // impossible to miss, both visually (this banner) and for screen readers
+  // (ctx.announce, called by signUp.js right before this navigation, same
+  // pattern resetSuccessToast already uses). Cleared via replaceState right
+  // after render so a manual reload of this exact URL does not re-show it.
+  const justCreated = query && query.created === "1";
   main.innerHTML = `
     <div class="auth-screen">
       <div class="auth-card">
@@ -33,6 +40,7 @@ export async function mount(main, ctx) {
           </svg>
           Throughline
         </div>
+        ${justCreated ? `<p class="auth-confirm" role="status">${escapeHtml(COPY.signUpConfirmBanner)}</p>` : ""}
         <h1 class="auth-heading">${escapeHtml(COPY.signInHeading)}</h1>
         <form id="signin-form" novalidate>
           <div class="field">
@@ -52,6 +60,13 @@ export async function mount(main, ctx) {
     </div>
   `;
 
+  if (justCreated) {
+    // Replace, not push: a reload of this same URL should not keep
+    // re-showing "account created" forever, and this must never add a
+    // spurious back-button stop between sign-up and sign-in.
+    history.replaceState(null, "", window.location.pathname + window.location.search + "#/signin");
+  }
+
   const form = main.querySelector("#signin-form");
   const errorEl = main.querySelector("#signin-error");
   const submitBtn = main.querySelector("#signin-submit");
@@ -59,17 +74,21 @@ export async function mount(main, ctx) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errorEl.hidden = true;
-    const username = main.querySelector("#si-username").value.trim();
-    const password = main.querySelector("#si-password").value;
-    if (!username || !password) return;
+    const usernameEl = main.querySelector("#si-username");
+    const passwordEl = main.querySelector("#si-password");
+    const username = usernameEl.value.trim();
+    const password = passwordEl.value;
+
+    // Same fix, same reason as signUp.js: a silent no-op here is the exact
+    // same bug class, just one screen over. Never ship it twice.
+    if (!username) return showFieldError(errorEl, COPY.authUsernameRequired, usernameEl);
+    if (!password) return showFieldError(errorEl, COPY.authPasswordRequired, passwordEl);
 
     submitBtn.disabled = true;
     try {
       const result = await ctx.authStore.signIn(username, password);
       if (!result.ok) {
-        errorEl.textContent = errorMessageFor(result.code);
-        errorEl.hidden = false;
-        main.querySelector("#si-password").focus();
+        showFieldError(errorEl, errorMessageFor(result.code), passwordEl);
         return;
       }
       await afterSuccessfulSignIn();

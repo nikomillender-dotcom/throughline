@@ -9,7 +9,7 @@ import { escapeHtml } from "../dom.js";
 import { icons } from "./icons.js";
 
 function downloadPinFile(pin) {
-  const contents = `Throughline recovery PIN\n\n${pin}\n\nKeep this somewhere safe (a password manager is best). If you ever forget your password, this PIN lets you reset it yourself. Throughline never asks for your email, and if you ever lose this too, Niko can reset your account for you. Your data is never lost.\n`;
+  const contents = `Throughline recovery PIN\n\n${pin}\n\nKeep this somewhere safe (a password manager is best). If you ever forget your password, this PIN lets you reset it yourself. If you ever lose this too, Niko can reset your account for you. Your data is never lost.\n`;
   const blob = new Blob([contents], { type: "text/plain" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

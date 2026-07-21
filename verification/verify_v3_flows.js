@@ -8,7 +8,7 @@
 const puppeteer = require("puppeteer-core");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const results = { pass: 0, fail: 0 };
 function assert(cond, msg) {
@@ -80,11 +80,23 @@ async function clickClear(page, selector) {
   const pin = await page.$eval(".pindisp", (el) => el.textContent.trim());
   await page.click("#pin-confirm-checkbox");
   await clickClear(page, "#pin-continue-btn");
+  // Niko's UX ruling (v3 trial-fix round): continue now signs out and lands
+  // on #/signin with a visible confirmation banner, instead of straight into
+  // the app. Assert the confirmation is real, then sign back in for real,
+  // the same way a real user would, before the rest of this suite continues.
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.waitForSelector("#signin-form");
+  const confirmText = await page.$eval(".auth-confirm", (el) => el.textContent).catch(() => null);
+  assert(confirmText === "Your account has been created. Sign in now.", `visible sign-in confirmation banner after account creation (got "${confirmText}")`);
+  await page.type("#si-username", uname);
+  await page.type("#si-password", pw);
+  await clickClear(page, "#signin-submit");
+  await page.waitForFunction(() => location.hash === "#/onboarding" || location.hash === "#/today", { timeout: 5000 });
   await wait(300);
   const obSkip = await page.$("#ob-skip");
   if (obSkip) { await obSkip.click(); await wait(300); }
   let hash = await page.evaluate(() => location.hash);
-  assert(hash === "#/today", `signup -> onboarding skip -> Today (got "${hash}")`);
+  assert(hash === "#/today", `signup -> sign-in -> onboarding skip -> Today (got "${hash}")`);
 
   // ============================================================
   // 2. Recovery PIN format: 13 chars, no dashes in the display group of 5-4-4

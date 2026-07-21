@@ -4,7 +4,7 @@
 // autofill, and is NEVER built as segmented single-character boxes (WCAG
 // 2.2 SC 3.3.8 Accessible Authentication).
 import { COPY } from "../../copy.js";
-import { escapeHtml } from "../../dom.js";
+import { escapeHtml, showFieldError } from "../../dom.js";
 
 function errorMessageFor(code) {
   if (code === "invalid-pin") return COPY.resetInvalidPin;
@@ -58,18 +58,24 @@ export async function mount(main, ctx) {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     errorEl.hidden = true;
-    const username = main.querySelector("#rs-username").value.trim();
-    const pin = main.querySelector("#rs-pin").value; // normalized inside authStore.resetPasswordWithPin
-    const newPassword = main.querySelector("#rs-new-password").value;
-    if (!username || !pin || !newPassword) return;
+    const usernameEl = main.querySelector("#rs-username");
+    const pinEl = main.querySelector("#rs-pin");
+    const passwordEl = main.querySelector("#rs-new-password");
+    const username = usernameEl.value.trim();
+    const pin = pinEl.value; // normalized inside authStore.resetPasswordWithPin
+    const newPassword = passwordEl.value;
+
+    // Same fix, same reason as signUp.js: a silent no-op here is the exact
+    // same bug class, just one screen over. Never ship it twice.
+    if (!username) return showFieldError(errorEl, COPY.authUsernameRequired, usernameEl);
+    if (!pin) return showFieldError(errorEl, COPY.resetPinRequired, pinEl);
+    if (!newPassword) return showFieldError(errorEl, COPY.authPasswordRequired, passwordEl);
 
     submitBtn.disabled = true;
     try {
       const result = await ctx.authStore.resetPasswordWithPin(username, pin, newPassword);
       if (!result.ok) {
-        errorEl.textContent = errorMessageFor(result.code);
-        errorEl.hidden = false;
-        main.querySelector("#rs-pin").focus();
+        showFieldError(errorEl, errorMessageFor(result.code), pinEl);
         return;
       }
       ctx.announce(COPY.resetSuccessToast);

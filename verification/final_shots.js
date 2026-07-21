@@ -8,7 +8,7 @@ const fs = require("fs");
 const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 function localDateStr(d = new Date()) {
   const y = d.getFullYear();
@@ -30,13 +30,24 @@ function localDateStr(d = new Date()) {
   await page.click('a[href="#/signup"]');
   await page.waitForSelector("#signup-form");
   await page.screenshot({ path: path.join(OUT, "viewport-00b-signup.png") });
-  await page.type("#su-username", "shots" + Date.now());
-  await page.type("#su-password", "correcthorsebatterystaple");
+  const shotsUser = "shots" + Date.now();
+  const shotsPass = "correcthorsebatterystaple";
+  await page.type("#su-username", shotsUser);
+  await page.type("#su-password", shotsPass);
   await page.evaluate(() => document.getElementById("signup-submit")?.click());
   await page.waitForSelector(".pindisp", { timeout: 5000 });
   await page.screenshot({ path: path.join(OUT, "viewport-00c-pin-vault.png") }); // the flagship screen
   await page.click("#pin-confirm-checkbox");
   await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
+  // Niko's UX ruling (v3 trial-fix round): continue now signs out and lands
+  // on #/signin with a confirmation banner, instead of straight into the
+  // app. Grab a shot of that confirmation, then sign back in for real.
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.waitForSelector("#signin-form");
+  await page.screenshot({ path: path.join(OUT, "viewport-00d-signin-confirm.png") });
+  await page.type("#si-username", shotsUser);
+  await page.type("#si-password", shotsPass);
+  await page.evaluate(() => document.getElementById("signin-submit")?.click());
   await page.waitForSelector("#ob-skip", { timeout: 5000 });
   await page.click("#ob-skip");
   await page.waitForFunction(() => location.hash === "#/today");

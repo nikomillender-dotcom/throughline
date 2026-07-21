@@ -7,7 +7,7 @@
 const puppeteer = require("puppeteer-core");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const results = { pass: 0, fail: 0 };
 function assert(cond, msg) {
@@ -40,14 +40,25 @@ function assert(cond, msg) {
   // a throwaway account and clears the PIN vault WITHOUT using the shared
   // bootSignedIn helper (which also auto-skips onboarding), landing on
   // onboarding step 1 for the rest of this file's existing assertions.
+  //
+  // v3 trial-fix round: continue now signs out and lands on #/signin with a
+  // confirmation, instead of straight into the app (Niko's UX ruling), so
+  // this suite signs back in for real before reaching onboarding.
+  const smoke21User = "smoke21" + Date.now();
+  const smoke21Pass = "correcthorsebatterystaple";
   await page.click('a[href="#/signup"]');
   await page.waitForSelector("#signup-form");
-  await page.type("#su-username", "smoke21" + Date.now());
-  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.type("#su-username", smoke21User);
+  await page.type("#su-password", smoke21Pass);
   await page.evaluate(() => document.getElementById("signup-submit")?.click());
   await page.waitForSelector(".pindisp", { timeout: 5000 });
   await page.click("#pin-confirm-checkbox");
   await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.waitForSelector("#signin-form");
+  await page.type("#si-username", smoke21User);
+  await page.type("#si-password", smoke21Pass);
+  await page.evaluate(() => document.getElementById("signin-submit")?.click());
   await page.waitForSelector("#ob-heading", { timeout: 5000 });
 
   assert(pageErrors.length === 0, `no console/page errors on cold boot + signup (got: ${JSON.stringify(pageErrors)})`);

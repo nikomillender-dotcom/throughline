@@ -22,7 +22,7 @@ const puppeteer = require("puppeteer-core");
 const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const results = { pass: 0, fail: 0 };
 function assert(cond, msg) {
@@ -235,8 +235,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 8000 }).catch(() => {});
   await wait(500);
   const cacheKeys = await page.evaluate(() => caches.keys());
-  // v3 integration: bumped again to v6 (edelgard-v3-integration.md).
-  assert(cacheKeys.includes("throughline-shell-v6"), `sw.js: CACHE_NAME is throughline-shell-v6 (got ${JSON.stringify(cacheKeys)})`);
+  // v3 trial-fix round: bumped again to v7 (real content changes inside
+  // already-precached files; see sw.js's own header for the full list).
+  assert(cacheKeys.includes("throughline-shell-v7"), `sw.js: CACHE_NAME is throughline-shell-v7 (got ${JSON.stringify(cacheKeys)})`);
 
   assert(pageErrors.length === 0, `no console/page errors across the whole flow (got: ${JSON.stringify(pageErrors)})`);
 

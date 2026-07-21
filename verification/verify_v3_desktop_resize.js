@@ -22,13 +22,13 @@
 //      Partners, and disappear again on a live resize back down, with zero
 //      page reload in between either transition.
 //
-// Prerequisites: front-end dev server running (node server.js, port 5173).
+// Prerequisites: front-end dev server running (node server.js, port 5175).
 // Run:  node verification/verify_v3_desktop_resize.js
 
 const puppeteer = require("puppeteer-core");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = process.env.THROUGHLINE_FRONTEND || "http://localhost:5173";
+const BASE = process.env.THROUGHLINE_FRONTEND || "http://localhost:5175";
 
 const PHONE = { width: 390, height: 900 };
 const DESKTOP = { width: 1280, height: 900 };
@@ -58,14 +58,23 @@ async function main() {
   await page.waitForFunction(() => location.hash === "#/signin", { timeout: 5000 });
 
   // Sign up a throwaway account so #/partners is reachable.
+  const resizeUser = "resizetest" + Date.now();
+  const resizePass = "correcthorsebatterystaple";
   await page.click('a[href="#/signup"]');
   await page.waitForSelector("#signup-form");
-  await page.type("#su-username", "resizetest" + Date.now());
-  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.type("#su-username", resizeUser);
+  await page.type("#su-password", resizePass);
   await page.click("#signup-submit");
   await page.waitForSelector(".vault", { timeout: 5000 });
   await page.click("#pin-confirm-checkbox");
   await page.click("#pin-continue-btn");
+  // Niko's UX ruling (v3 trial-fix round): continue now signs out and lands
+  // on #/signin with a confirmation; sign back in for real.
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.waitForSelector("#signin-form");
+  await page.type("#si-username", resizeUser);
+  await page.type("#si-password", resizePass);
+  await page.click("#signin-submit");
   await page.waitForFunction(() => location.hash === "#/onboarding" || location.hash === "#/today", { timeout: 5000 });
   const obSkip = await page.$("#ob-skip");
   if (obSkip) { await obSkip.click(); await page.waitForFunction(() => location.hash === "#/today", { timeout: 5000 }); }

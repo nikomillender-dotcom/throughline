@@ -7,7 +7,7 @@ const puppeteer = require("puppeteer-core");
 const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = { pass: 0, fail: 0 };
 function assert(cond, msg) {

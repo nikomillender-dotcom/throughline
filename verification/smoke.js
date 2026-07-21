@@ -6,7 +6,7 @@ const puppeteer = require("puppeteer-core");
 const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const errors = [];
 
@@ -46,14 +46,25 @@ async function main() {
   // v3: signed-out renders ONLY the auth screens; sign up first (without
   // the shared bootSignedIn helper's auto-skip, since THIS suite wants to
   // test the #ob-skip click wiring itself) to reach onboarding.
+  //
+  // v3 trial-fix round: continue now signs out and lands on #/signin with a
+  // confirmation, instead of straight into the app (Niko's UX ruling), so
+  // this suite signs back in for real before reaching onboarding.
+  const smokeUser = "smoke" + Date.now();
+  const smokePass = "correcthorsebatterystaple";
   await page.click('a[href="#/signup"]');
   await page.waitForSelector("#signup-form");
-  await page.type("#su-username", "smoke" + Date.now());
-  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.type("#su-username", smokeUser);
+  await page.type("#su-password", smokePass);
   await page.evaluate(() => document.getElementById("signup-submit")?.click());
   await page.waitForSelector(".pindisp", { timeout: 5000 });
   await page.click("#pin-confirm-checkbox");
   await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.waitForSelector("#signin-form");
+  await page.type("#si-username", smokeUser);
+  await page.type("#si-password", smokePass);
+  await page.evaluate(() => document.getElementById("signin-submit")?.click());
   await page.waitForSelector("#ob-skip", { timeout: 5000 });
 
   const skipCount = await page.evaluate(() => document.querySelectorAll("#ob-skip").length);

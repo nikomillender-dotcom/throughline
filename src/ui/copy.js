@@ -133,14 +133,25 @@ export const COPY = {
   signInNewHere: "New here? Create an account",
   authInvalidCredentials: "That username and password do not match.",
   authRateLimited: "Too many tries. Wait a minute and try again.",
-  authNoEmailHint: "This is how you sign in. Throughline never asks for your email.",
+  authNoEmailHint: "This is how you sign in, no email needed.",
   authUsernameTaken: "That username is taken, try another.",
   authWeakPassword: "Please choose a longer password.",
   authUnknown: "Something went wrong. Please try again.",
+  // v3 trial-fix round, item 2: every rejected submit on an auth form needs
+  // a VISIBLE, specific reason, never a silent no-op (this is the fix for
+  // the mobile create-account tap that used to do nothing at all).
+  authUsernameRequired: "Enter a username.",
+  authUsernameTooShort: "Username needs to be at least 3 characters.",
+  authPasswordRequired: "Enter a password.",
 
   signUpHeading: "Create your account",
   signUpSubmit: "Create account",
   signUpBackToSignIn: "Already have an account? Sign in",
+  // Niko's UX ruling, v3 trial-fix round: after the vault save-gate, sign
+  // the account out and land on sign-in with this confirmation, rather than
+  // straight into the app. Shown as a visible banner on the sign-in screen
+  // AND announced for screen readers (same pattern as resetSuccessToast).
+  signUpConfirmBanner: "Your account has been created. Sign in now.",
 
   pinVaultEyebrow: "Save this before you go on",
   pinVaultHeading: "Your recovery PIN",
@@ -153,7 +164,7 @@ export const COPY = {
   pinVaultScreenshotCaution: "You can also screenshot this, just keep in mind your photos may sync to the cloud.",
   pinVaultCheckboxLabel: "I saved my recovery PIN somewhere safe.",
   pinVaultCheckboxHint: "Check the box to continue.",
-  pinVaultContinueSignup: "I saved it, take me in",
+  pinVaultContinueSignup: "I saved it, continue",
   pinVaultContinueRegenerate: "Done",
   pinVaultRegenerateIntro: "This replaces your old PIN. Save the new one.",
 
@@ -162,6 +173,7 @@ export const COPY = {
   resetPinLabel: "Recovery PIN",
   resetNewPasswordLabel: "New password",
   resetSubmit: "Reset password",
+  resetPinRequired: "Enter your recovery PIN.",
   resetInvalidPin: "That username and PIN do not match.",
   resetReassurance: "Your partners, interactions, and promises all come back. Your PIN unlocks them to your new password.",
   resetSuccessToast: "Password reset. You're signed in.",
@@ -177,7 +189,7 @@ export const COPY = {
   accountOtherDevices: "Your other devices",
   accountSignOutAllDevices: "Sign out of all devices",
   accountSignOutAllConfirm: "This signs out every device using this account, including this one. Continue?",
-  accountDataProtection: "Everything is encrypted where it is stored, and you can always get back in: reset with your PIN, or ask Niko. Your data is never lost. Throughline never holds student information, and never asks for your email.",
+  accountDataProtection: "Everything is encrypted where it is stored, and you can always get back in: reset with your PIN, or ask Niko. Your data is never lost. Throughline never holds student information.",
   signOutThisDevice: "Sign out",
 
   // ---- v3: the tinder-style migration match review ----

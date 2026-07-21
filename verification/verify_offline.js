@@ -2,7 +2,7 @@
 // the shell? Register normally, wait for activation, go offline, hard reload.
 const puppeteer = require("puppeteer-core");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 (async () => {
   const browser = await puppeteer.launch({ executablePath: CHROME, headless: "new", defaultViewport: { width: 390, height: 844 } });

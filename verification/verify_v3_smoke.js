@@ -4,7 +4,7 @@
 const puppeteer = require("puppeteer-core");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const errors = [];
 
@@ -36,10 +36,12 @@ async function main() {
   console.log("nav-wrap innerHTML length (should be 0):", navVisible, "display:", navDisplay);
 
   // ---- Sign up ----
+  const smokeUser = "smoketest" + Date.now();
+  const smokePass = "correcthorsebatterystaple";
   await page.click('a[href="#/signup"]');
   await page.waitForSelector("#signup-form");
-  await page.type("#su-username", "smoketest" + Date.now());
-  await page.type("#su-password", "correcthorsebatterystaple");
+  await page.type("#su-username", smokeUser);
+  await page.type("#su-password", smokePass);
   await page.click("#signup-submit");
   await page.waitForSelector(".vault", { timeout: 5000 });
   const pinText = await page.$eval(".pindisp", (el) => el.textContent.trim());
@@ -52,8 +54,16 @@ async function main() {
 
   await page.click("#pin-confirm-checkbox");
   await page.click("#pin-continue-btn");
+  // Niko's UX ruling (v3 trial-fix round): continue now signs out and lands
+  // on #/signin with a confirmation banner, instead of straight into the app.
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  const confirmVisible = await page.$eval(".auth-confirm", (el) => !!el.textContent.trim()).catch(() => false);
+  console.log("Sign-in confirmation banner visible after account creation:", confirmVisible);
+  await page.type("#si-username", smokeUser);
+  await page.type("#si-password", smokePass);
+  await page.click("#signin-submit");
   await page.waitForFunction(() => location.hash === "#/onboarding" || location.hash === "#/today", { timeout: 5000 });
-  console.log("Post-vault hash:", await page.evaluate(() => location.hash));
+  console.log("Post-signin hash:", await page.evaluate(() => location.hash));
 
   // Skip onboarding if present
   const obSkip = await page.$("#ob-skip");

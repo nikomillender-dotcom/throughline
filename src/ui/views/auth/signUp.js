@@ -10,7 +10,7 @@
 // The PIN is held ONLY in this module's local closure for beat 2's lifetime
 // and is never written to app state or storage past this screen.
 import { COPY } from "../../copy.js";
-import { escapeHtml } from "../../dom.js";
+import { escapeHtml, showFieldError } from "../../dom.js";
 import { mountPinVault } from "../../components/pinVault.js";
 
 function errorMessageFor(code) {
@@ -62,17 +62,31 @@ export async function mount(main, ctx) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       errorEl.hidden = true;
-      const username = main.querySelector("#su-username").value.trim();
-      const password = main.querySelector("#su-password").value;
-      if (!username || !password) return;
+      const usernameEl = main.querySelector("#su-username");
+      const passwordEl = main.querySelector("#su-password");
+      const username = usernameEl.value.trim();
+      const password = passwordEl.value;
+
+      // v3 trial-fix round, item 2 (root cause): this used to be a bare
+      // `if (!username || !password) return;`, a SILENT no-op with zero
+      // visible feedback, reproduced on a real mobile-viewport touch tap.
+      // Every rejection path below is now specific AND visible (showFieldError
+      // sets the text, un-hides it, scrolls it into view, and moves focus),
+      // so a tap can never again look like it did nothing. These floors
+      // (3 / 8 chars) match the HTML minlength attributes above, which are
+      // otherwise inert because the form is intentionally novalidate (native
+      // validation UI is inconsistent across mobile browsers; this is the
+      // one validation path, checked here AND still enforced server-side).
+      if (!username) return showFieldError(errorEl, COPY.authUsernameRequired, usernameEl);
+      if (username.length < 3) return showFieldError(errorEl, COPY.authUsernameTooShort, usernameEl);
+      if (!password) return showFieldError(errorEl, COPY.authPasswordRequired, passwordEl);
+      if (password.length < 8) return showFieldError(errorEl, COPY.authWeakPassword, passwordEl);
 
       submitBtn.disabled = true;
       try {
         const result = await ctx.authStore.signUp(username, password);
         if (!result.ok) {
-          errorEl.textContent = errorMessageFor(result.code);
-          errorEl.hidden = false;
-          main.querySelector("#su-username").focus();
+          showFieldError(errorEl, errorMessageFor(result.code), usernameEl);
           return;
         }
         renderBeat2(result.recoveryPin);
@@ -92,12 +106,19 @@ export async function mount(main, ctx) {
       continueLabel: COPY.pinVaultContinueSignup,
       announce: ctx.announce,
       onContinue: async () => {
-        // Beat 3: land on Today. ctx.completeSignup (app.js) seeds the
-        // migration-detection reference snapshot for this brand-new,
-        // just-seeded account BEFORE navigating, so a later sign-in on
-        // this same browser diffs against the right baseline.
+        // Beat 3, per Niko's UX ruling (v3 trial-fix round): the vault
+        // save-gate stays exactly where it is (flagship, never weakened),
+        // but account creation no longer drops the user straight into the
+        // app. ctx.completeSignup (app.js) seeds the migration-detection
+        // reference snapshot for this brand-new account FIRST, while the
+        // session it needs is still live, THEN we sign out and land on
+        // sign-in with a clear confirmation, so creating an account always
+        // ends with one explicit, deliberate sign-in, matching how a
+        // returning user gets in every other time.
         if (ctx.completeSignup) await ctx.completeSignup();
-        ctx.navigate("#/today");
+        await ctx.authStore.signOut();
+        ctx.announce(COPY.signUpConfirmBanner);
+        ctx.navigate("#/signin?created=1");
       },
     });
     main.querySelector("h2.vault__heading")?.setAttribute("tabindex", "-1");

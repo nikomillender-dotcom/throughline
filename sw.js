@@ -29,7 +29,15 @@
 // so every boot fetches them regardless of STORE_MODE; missing them from
 // the precache would break OFFLINE boot entirely, the exact v2 finding-2
 // trap this file's own header already warns about. CACHE_NAME bumps to v6.
-const CACHE_NAME = "throughline-shell-v6";
+//
+// v3 trial-fix round (Edelgard, 2026-07-21): no new files, but real content
+// changes inside SEVEN already-precached ones (copy.js, dom.js, the three
+// auth views, components.css, pinVault.js: the mobile create-account fix,
+// the sign-out+confirm UX ruling, and the deleted email-promise copy).
+// Same rule as always: an unbumped CACHE_NAME would serve the OLD, still-
+// broken shell to anyone with a previously-installed service worker.
+// CACHE_NAME bumps to v7.
+const CACHE_NAME = "throughline-shell-v7";
 
 const SHELL_FILES = [
   "./",

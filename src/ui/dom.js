@@ -81,3 +81,22 @@ export function collapseAndRemove(el, onDone) {
 export function setText(el, text) {
   if (el) el.textContent = text;
 }
+
+/**
+ * Shows a form-level error message and makes SURE it is actually visible,
+ * not just present in the DOM (v3 trial-fix round, item 2: a mobile keyboard
+ * can shrink the viewport enough that a newly-revealed message sits below
+ * the fold with nothing to scroll it into view). Used by every auth screen
+ * (sign in, sign up, reset) so "a tap that silently does nothing" can never
+ * happen again in any of them: every rejected submit gets a visible,
+ * scrolled-into-view, focused reason.
+ * @param {HTMLElement} errorEl the (initially hidden) error paragraph
+ * @param {string} message
+ * @param {HTMLElement} [focusEl] field to return focus to, if any
+ */
+export function showFieldError(errorEl, message, focusEl) {
+  errorEl.textContent = message;
+  errorEl.hidden = false;
+  errorEl.scrollIntoView({ block: "nearest" });
+  if (focusEl) focusEl.focus();
+}

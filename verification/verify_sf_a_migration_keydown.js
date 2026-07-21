@@ -25,12 +25,12 @@
 // fix before landing.
 //
 // Run: node verification/verify_sf_a_migration_keydown.js
-// (requires the dev server at http://localhost:5173, same as every other
+// (requires the dev server at http://localhost:5175, same as every other
 // verify_v3_*.js file in this directory.)
 const puppeteer = require("puppeteer-core");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 const results = { pass: 0, fail: 0 };
 function assert(cond, msg) {
@@ -121,6 +121,15 @@ async function addPartner(page, org, name) {
   await page.waitForSelector(".pindisp");
   await page.click("#pin-confirm-checkbox");
   await clickClear(page, "#pin-continue-btn");
+  // Niko's UX ruling (v3 trial-fix round): continue now signs out and lands
+  // on #/signin with a confirmation; sign back in for real before this
+  // suite's own logic (which needs a live, authenticated session) continues.
+  await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.waitForSelector("#signin-form");
+  await page.type("#si-username", uname);
+  await page.type("#si-password", pw);
+  await clickClear(page, "#signin-submit");
+  await page.waitForFunction(() => location.hash === "#/onboarding" || location.hash === "#/today", { timeout: 5000 });
   await wait(300);
   const obSkip = await page.$("#ob-skip");
   if (obSkip) { await obSkip.click(); await wait(300); }

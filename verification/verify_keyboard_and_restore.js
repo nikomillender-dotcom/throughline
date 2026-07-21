@@ -4,7 +4,7 @@ const puppeteer = require("puppeteer-core");
 const path = require("path");
 const { bootSignedIn } = require("./_v3AuthHelper.js");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 function localDateStr(d = new Date()) {
   const y = d.getFullYear();

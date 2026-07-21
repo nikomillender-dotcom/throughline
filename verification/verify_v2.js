@@ -12,7 +12,7 @@ const { bootSignedIn } = require("./_v3AuthHelper.js");
 const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5173";
+const BASE = "http://localhost:5175";
 
 let failures = 0;
 function check(label, cond) {
@@ -477,15 +477,16 @@ async function testOfflineInstall(browser) {
     return { regCount: regs.length, cacheNames };
   });
   check("a service worker registration exists", swInfo.regCount > 0);
-  // v3 integration: bumped again to v6 (edelgard-v3-integration.md, the
-  // Supabase seam files added to SHELL_FILES); keeping this suite's literal
-  // current rather than re-litigating the v5->v6 supersession every run
-  // (same pattern as every prior bump before it).
-  check("CACHE_NAME is bumped to throughline-shell-v6", swInfo.cacheNames.includes("throughline-shell-v6"));
-  check("the stale v5 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v5"));
+  // v3 trial-fix round: bumped again to v7 (real content changes inside
+  // seven already-precached files: the mobile create-account fix, the
+  // sign-out+confirm UX ruling, the deleted email-promise copy). Keeping
+  // this suite's literal current rather than re-litigating the supersession
+  // every run (same pattern as every prior bump before it).
+  check("CACHE_NAME is bumped to throughline-shell-v7", swInfo.cacheNames.includes("throughline-shell-v7"));
+  check("the stale v6 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v6"));
 
   const cachedFiles = await page.evaluate(async () => {
-    const cache = await caches.open("throughline-shell-v6");
+    const cache = await caches.open("throughline-shell-v7");
     const keys = await cache.keys();
     return keys.map((k) => new URL(k.url).pathname);
   });

@@ -20,7 +20,7 @@ const fs = require("fs");
 const path = require("path");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const FRONTEND_BASE = "http://localhost:5173";
+const FRONTEND_BASE = "http://localhost:5175";
 
 const log = (...args) => console.log(...args);
 const assert = (cond, msg) => { if (!cond) { console.error("FAIL:", msg); process.exit(1); } console.log("PASS:", msg); };
@@ -381,10 +381,10 @@ async function main() {
   log("=== Migration v2 Exercise ===");
 
   // Need a server running for the client test
-  const serverCheck = await fetch(`http://localhost:5173/index.html`).catch(() => null);
+  const serverCheck = await fetch(`http://localhost:5175/index.html`).catch(() => null);
   if (!serverCheck || !serverCheck.ok) {
     // Try starting it
-    log("Frontend dev server not found at http://localhost:5173; attempting to start it...");
+    log("Frontend dev server not found at http://localhost:5175; attempting to start it...");
     const { exec } = require("child_process");
     const child = exec("node server.js", { cwd: path.join(__dirname, "..") });
     await delay(2000);

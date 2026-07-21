@@ -10,8 +10,15 @@ CSS, and ES modules; zero runtime dependencies; no build step.
 node server.js
 ```
 
-Then open `http://localhost:5173/index.html` (any static file host works in
-production; `server.js` is a dev-only convenience, not part of the shipped app).
+Or just double-click `Open Throughline v3.bat` at the repo root: it starts the
+server and opens your default browser at the right address.
+
+Then open `http://localhost:5175/index.html` (any static file host works in
+production; `server.js` is a dev-only convenience, not part of the shipped
+app). This port is deliberately different from the older pre-v3 checkout's
+default (5173), so the two can never collide or cross-serve each other's
+cached shell if both happen to be running at once. The server also prints a
+phone/same-Wi-Fi address on boot; open that on your phone to trial on mobile.
 
 ## The seam, for Edelgard
 
