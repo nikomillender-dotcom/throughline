@@ -4,6 +4,7 @@
 const puppeteer = require("puppeteer-core");
 const fs = require("fs");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
@@ -28,8 +29,7 @@ async function main() {
   const client = await page.target().createCDPSession();
   await client.send("Page.setDownloadBehavior", { behavior: "allow", downloadPath: OUT });
 
-  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
-  await page.click("#ob-skip");
+  await bootSignedIn(page, BASE, "import");
   await page.waitForFunction(() => location.hash === "#/today");
 
   // One partner to seed the store, and to later become the "conflict" record.

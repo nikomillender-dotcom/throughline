@@ -7,6 +7,7 @@
 // affordances (accessible names, not just visuals).
 const puppeteer = require("puppeteer-core");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const BASE = "http://localhost:5173";
@@ -58,11 +59,10 @@ async function freshPage(browser) {
   return page;
 }
 async function clearAndBoot(page) {
-  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
-  await page.evaluate(() => localStorage.clear());
-  await page.reload({ waitUntil: "networkidle0" });
+  // v3: signed-out renders ONLY the auth screens; sign up a throwaway
+  // account first (bootSignedIn also clears storage and skips onboarding).
+  await bootSignedIn(page, BASE, "v2ui");
   await page.waitForSelector("#app-root:not([style*='display: none'])", { timeout: 8000 });
-  await page.click("#ob-skip");
   await page.waitForFunction(() => location.hash === "#/today", { timeout: 5000 });
 }
 

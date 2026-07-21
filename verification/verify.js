@@ -5,6 +5,7 @@
 const puppeteer = require("puppeteer-core");
 const fs = require("fs");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
@@ -46,14 +47,15 @@ async function main() {
   });
   page.on("pageerror", (err) => consoleErrors.push("pageerror: " + err.message));
 
-  // ---- Boot ----
-  await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
+  // ---- Boot (v3: signed-out lands on #/signin, so sign up first; see
+  //      _v3AuthHelper.js) ----
+  await bootSignedIn(page, BASE, "verify");
   await page.waitForSelector("#app-root:not([style*='display: none'])", { timeout: 5000 });
   await shot(page, "01-onboarding.png");
-  log("Boot OK, onboarding card 1 visible:", await page.$eval("h2", (el) => el.textContent));
+  const h2El = await page.$("h2");
+  log("Boot OK, post-signup heading:", h2El ? await page.$eval("h2", (el) => el.textContent) : "(none, already on Today)");
 
-  // ---- Onboarding: skip ----
-  await page.click("#ob-skip");
+  // ---- Onboarding: already skipped by bootSignedIn ----
   await page.waitForFunction(() => location.hash === "#/today");
   await shot(page, "02-today-empty.png");
   const emptyTitle = await page.$eval(".empty-state h2", (el) => el.textContent).catch(() => null);

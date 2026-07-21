@@ -19,6 +19,7 @@
 // Run: node verification/verify_v2_1_ui_flows.js
 
 const puppeteer = require("puppeteer-core");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const BASE = "http://localhost:5173";
@@ -50,10 +51,12 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.click(selector);
   }
 
-  await page.evaluateOnNewDocument(() => localStorage.clear());
-  await page.goto(`${BASE}/index.html`, { waitUntil: "networkidle0" });
-  await wait(300);
-  await page.click("#ob-skip");
+  // v3: signed-out renders ONLY the auth screens (contract.v3.js), so this
+  // suite signs up a throwaway account first (bootSignedIn also skips
+  // onboarding); every #/index.html#/... goto below stays on the SAME
+  // path, so it is a same-page hash navigation, never a real reload, and
+  // this account/session survive for the rest of the run.
+  await bootSignedIn(page, BASE, "v21ui");
   await wait(200);
 
   // ==========================================================
@@ -232,7 +235,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 8000 }).catch(() => {});
   await wait(500);
   const cacheKeys = await page.evaluate(() => caches.keys());
-  assert(cacheKeys.includes("throughline-shell-v4"), `sw.js: CACHE_NAME is throughline-shell-v4 (got ${JSON.stringify(cacheKeys)})`);
+  // v3: bumped again to v5 (frontend-spec-v3.md section 11).
+  assert(cacheKeys.includes("throughline-shell-v5"), `sw.js: CACHE_NAME is throughline-shell-v5 (got ${JSON.stringify(cacheKeys)})`);
 
   assert(pageErrors.length === 0, `no console/page errors across the whole flow (got: ${JSON.stringify(pageErrors)})`);
 

@@ -3,6 +3,7 @@
 const puppeteer = require("puppeteer-core");
 const fs = require("fs");
 const path = require("path");
+const { bootSignedIn } = require("./_v3AuthHelper.js");
 
 const OUT = path.join(__dirname, "out");
 fs.mkdirSync(OUT, { recursive: true });
@@ -35,8 +36,8 @@ async function main() {
 
   await page.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
   await page.waitForSelector("#app-root:not([style*='display: none'])", { timeout: 5000 });
-  await shot(page, "320-01-onboarding.png");
-  await page.click("#ob-skip");
+  await shot(page, "320-01-signin.png"); // v3: signed-out renders the sign-in screen at this point, not onboarding
+  await bootSignedIn(page, BASE, "reflow320");
   await page.waitForFunction(() => location.hash === "#/today");
   await shot(page, "320-02-today-empty.png");
 
@@ -90,8 +91,7 @@ async function main() {
   const page2 = await browser2.newPage();
   page2.on("pageerror", (e) => errors.push("pageerror: " + e.message));
 
-  await page2.goto(BASE + "/index.html", { waitUntil: "networkidle0" });
-  await page2.click("#ob-skip");
+  await bootSignedIn(page2, BASE, "reflow320b");
   await page2.waitForFunction(() => location.hash === "#/today");
 
   // INV-6: create a partner, log an interaction with a promise, verify the
