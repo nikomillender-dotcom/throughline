@@ -1,0 +1,14 @@
+{
+  "name": "throughline-v3-supabase",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Throughline v3 ACCOUNTS backend: Postgres migration (Supabase Auth + RLS + pgcrypto + Storage) and Edge Functions. Built by Hubert (Back-End Specialist, Coding Wing) from backend-spec-v3.md. No live Supabase project exists; backend/supabase/test/ verifies as much as possible against a local pglite (real Postgres core compiled to WASM), everything else is named honestly as reasoned-not-executed.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.4",
+    "argon2": "^0.41.1"
+  }
+}
