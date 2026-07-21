@@ -40,12 +40,18 @@
 
 import { PGlite } from "@electric-sql/pglite";
 import { pgcrypto } from "@electric-sql/pglite/contrib/pgcrypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATION_PATH = path.join(__dirname, "..", "migrations", "0001_init.sql");
+const MIGRATIONS_DIR = path.join(__dirname, "..", "migrations");
+
+function migrationFiles() {
+  return readdirSync(MIGRATIONS_DIR)
+    .filter((f) => f.endsWith(".sql"))
+    .sort(); // numeric filename prefixes (0001_, 0002_, ...) sort in apply order
+}
 
 export async function createTestDb() {
   const db = new PGlite({ extensions: { pgcrypto } });
@@ -140,8 +146,10 @@ export async function createTestDb() {
     grant select on all tables in schema auth to anon, authenticated, service_role;
   `);
 
-  const migrationSql = readFileSync(MIGRATION_PATH, "utf8");
-  await db.exec(migrationSql);
+  for (const file of migrationFiles()) {
+    const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
+    await db.exec(migrationSql);
+  }
 
   return db;
 }
