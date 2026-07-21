@@ -22,7 +22,14 @@
 // a presentation rename only, see log.js and the build report). CACHE_NAME
 // bumps to v5 so a signed-out visitor gets the auth-gated shell, not a
 // stale pre-accounts cache.
-const CACHE_NAME = "throughline-shell-v5";
+//
+// v3 integration (Edelgard, edelgard-v3-integration.md): three new files,
+// the real Supabase seam (supabaseRestClient.js, supabaseDataStore.js,
+// supabaseAuthStore.js). These are STATIC imports in app.js (not lazy),
+// so every boot fetches them regardless of STORE_MODE; missing them from
+// the precache would break OFFLINE boot entirely, the exact v2 finding-2
+// trap this file's own header already warns about. CACHE_NAME bumps to v6.
+const CACHE_NAME = "throughline-shell-v6";
 
 const SHELL_FILES = [
   "./",
@@ -94,6 +101,9 @@ const SHELL_FILES = [
   "./src/store/migrationMock.js",
   "./src/store/contract.v3.js",
   "./src/store/config.js",
+  "./src/store/supabaseRestClient.js",
+  "./src/store/supabaseDataStore.js",
+  "./src/store/supabaseAuthStore.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "./icons/maskable-512.png",

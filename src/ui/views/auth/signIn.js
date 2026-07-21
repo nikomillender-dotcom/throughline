@@ -84,6 +84,18 @@ export async function mount(main, ctx) {
     const account = await ctx.authStore.getSession();
     if (!account) { ctx.navigate("#/today"); return; }
 
+    // hasSeededData/markSeeded are ADDITIVE, mock-only helpers
+    // (mockAuthStore.js), not part of the frozen AuthStore interface. The
+    // real second-device tinder-migration wiring against SupabaseAuthStore
+    // is NOT built this round (edelgard-v3-integration.md's seam-wiring
+    // section names it as deferred, same honesty line as the local-first
+    // outbox); an adapter that doesn't implement these helpers skips
+    // straight to Today rather than crashing on a missing method.
+    if (typeof ctx.authStore.hasSeededData !== "function") {
+      ctx.navigate("#/today");
+      return;
+    }
+
     const alreadySeeded = await ctx.authStore.hasSeededData(account.username);
     if (!alreadySeeded) {
       // First-ever session for this account on this browser: a CLEAN

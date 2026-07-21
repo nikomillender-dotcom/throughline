@@ -10,11 +10,14 @@
 // does the minimum new step (sign up a throwaway test account) each suite
 // needs, then hands back to that suite's OWN existing logic unchanged.
 //
-// Deliberately NOT used by verify_http_mode.js: that suite tests the OLD
-// email/password HTTP-mode login screen, which THL-CONTRACT-v3 retires
-// outright (no email field may exist anywhere in the app). That suite is
-// flagged as a known, contract-driven casualty in the build report, not
-// silently patched to pretend the old screen still exists.
+// verify_http_mode.js RETIRED this round (Edelgard, ADJ-2 in
+// edelgard-v3-integration.md): it drove the OLD email/password HTTP-mode
+// login screen, which THL-CONTRACT-v3 retires outright (no email field may
+// exist anywhere in the app) and which Lysithea already removed from the
+// composition root. Rewriting it against the new username-based flow would
+// need either a live Supabase project or a username-auth retrofit of the
+// old self-hosted backend, neither of which exists or was asked for; retire,
+// don't improvise a half-working rewrite. Full reasoning in the report.
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

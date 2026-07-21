@@ -19,10 +19,13 @@
 // no email field anywhere, which supersedes that old ad hoc screen outright
 // (a contract-driven removal, not a scope-creep decision; flagged loudly in
 // the build report).
-import { STORE_MODE, API_BASE } from "./store/config.js";
+import { STORE_MODE, API_BASE, SUPABASE_URL, SUPABASE_ANON_KEY } from "./store/config.js";
 import { LocalStorageDataStore } from "./store/localStorageDataStore.js";
 import { HttpDataStore } from "./store/httpDataStore.js";
 import { MockAuthStore } from "./store/mockAuthStore.js";
+import { SupabaseRestClient } from "./store/supabaseRestClient.js";
+import { SupabaseDataStore } from "./store/supabaseDataStore.js";
+import { SupabaseAuthStore } from "./store/supabaseAuthStore.js";
 import { mountAnnouncer, announce } from "./ui/components/announcer.js";
 import { renderNav } from "./ui/components/nav.js";
 import { mountAddMenu, closeAddMenu } from "./ui/components/addMenu.js";
@@ -74,13 +77,24 @@ const SETTINGS_PAGES = {
 
 const AUTH_ROUTES = { signin: signInView, signup: signUpView, reset: resetView };
 
-// Construct the adapter based on the mode config (DataStore only; AuthStore
-// is always the mock this round, see the file-header note).
-const store =
-  STORE_MODE === "http"
-    ? new HttpDataStore(API_BASE)
-    : new LocalStorageDataStore();
-const authStore = new MockAuthStore();
+// Construct the adapter PAIR based on the mode config. "supabase" is the
+// only mode where AuthStore is real too (Edelgard's SupabaseAuthStore);
+// "local" and "http" both still gate on the mock username-based AuthStore
+// (ADJ-2, edelgard-v3-integration.md: the old HTTP backend's own email
+// login is contract-retired, not resurrected).
+let store;
+let authStore;
+if (STORE_MODE === "supabase") {
+  const supabaseClient = new SupabaseRestClient({ url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY });
+  store = new SupabaseDataStore(supabaseClient);
+  authStore = new SupabaseAuthStore(supabaseClient);
+} else if (STORE_MODE === "http") {
+  store = new HttpDataStore(API_BASE);
+  authStore = new MockAuthStore();
+} else {
+  store = new LocalStorageDataStore();
+  authStore = new MockAuthStore();
+}
 
 const ctx = {
   store,
@@ -109,6 +123,9 @@ const ctx = {
   async completeSignup() {
     const account = await authStore.getSession();
     if (!account) return;
+    // markSeeded is an ADDITIVE mock-only helper; see the matching guard
+    // and comment in signIn.js's afterSuccessfulSignIn.
+    if (typeof authStore.markSeeded !== "function") return;
     await authStore.markSeeded(account.username);
     const { saveReferenceSnapshot } = await import("./store/migrationMock.js");
     const [contacts, archived] = await Promise.all([

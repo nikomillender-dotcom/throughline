@@ -477,14 +477,15 @@ async function testOfflineInstall(browser) {
     return { regCount: regs.length, cacheNames };
   });
   check("a service worker registration exists", swInfo.regCount > 0);
-  // v3: bumped again to v5 (frontend-spec-v3.md section 11); keeping this
-  // suite's literal current rather than re-litigating the v2.1->v3
-  // supersession every run (same pattern as the v1->v2.1 bump before it).
-  check("CACHE_NAME is bumped to throughline-shell-v5", swInfo.cacheNames.includes("throughline-shell-v5"));
-  check("the stale v4 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v4"));
+  // v3 integration: bumped again to v6 (edelgard-v3-integration.md, the
+  // Supabase seam files added to SHELL_FILES); keeping this suite's literal
+  // current rather than re-litigating the v5->v6 supersession every run
+  // (same pattern as every prior bump before it).
+  check("CACHE_NAME is bumped to throughline-shell-v6", swInfo.cacheNames.includes("throughline-shell-v6"));
+  check("the stale v5 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v5"));
 
   const cachedFiles = await page.evaluate(async () => {
-    const cache = await caches.open("throughline-shell-v5");
+    const cache = await caches.open("throughline-shell-v6");
     const keys = await cache.keys();
     return keys.map((k) => new URL(k.url).pathname);
   });

@@ -235,8 +235,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 8000 }).catch(() => {});
   await wait(500);
   const cacheKeys = await page.evaluate(() => caches.keys());
-  // v3: bumped again to v5 (frontend-spec-v3.md section 11).
-  assert(cacheKeys.includes("throughline-shell-v5"), `sw.js: CACHE_NAME is throughline-shell-v5 (got ${JSON.stringify(cacheKeys)})`);
+  // v3 integration: bumped again to v6 (edelgard-v3-integration.md).
+  assert(cacheKeys.includes("throughline-shell-v6"), `sw.js: CACHE_NAME is throughline-shell-v6 (got ${JSON.stringify(cacheKeys)})`);
 
   assert(pageErrors.length === 0, `no console/page errors across the whole flow (got: ${JSON.stringify(pageErrors)})`);
 
