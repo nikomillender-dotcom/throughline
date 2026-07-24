@@ -37,7 +37,18 @@
 // Same rule as always: an unbumped CACHE_NAME would serve the OLD, still-
 // broken shell to anyone with a previously-installed service worker.
 // CACHE_NAME bumps to v7.
-const CACHE_NAME = "throughline-shell-v7";
+//
+// v3 desktop-stretch round (Edelgard, 2026-07-24): no new files, but real
+// content changes inside SIX already-precached ones (tokens.css, base.css,
+// components.css, screens.css, app.js, nav.js: Niko's wide/left-anchored
+// desktop shell ruling). Same rule as always: an unbumped CACHE_NAME would
+// leave anyone with a previously-installed service worker stuck on the OLD
+// centered-720px shell forever, never seeing the new layout at all.
+// CACHE_NAME bumps to v8. skipWaiting/clients.claim below are UNCHANGED
+// (still install() -> skipWaiting(), still activate() -> clients.claim()
+// after deleting every cache key that is not this one), so the upgrade
+// still takes effect on the very next load, no lingering old tab needed.
+const CACHE_NAME = "throughline-shell-v8";
 
 const SHELL_FILES = [
   "./",

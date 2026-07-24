@@ -588,10 +588,24 @@ dialog.confirm-dialog::backdrop {
 }
 .rail-nav__item:hover { background: rgba(15, 92, 86, 0.06); }
 .rail-nav__item--active { background: var(--primary-soft, rgba(15,92,86,0.09)); color: var(--primary-dark); }
+/* v3 DESKTOP-STRETCH (ruling item 5): this button moved from "right under
+   the nav items" to "anchored at the rail's bottom" (nav.js moved the flex
+   spacer above it instead of below it). A button that important, sitting
+   that prominently on its own near the bottom of the rail, reads as an
+   afterthought at the OLD small link-ish size; "generously sized" here
+   means a real primary CTA: full rail width, a taller tap target, and the
+   label given room to wrap onto two lines if a page's own label runs long,
+   rather than truncating something a user is meant to actually read. */
 .rail-nav__contextual {
   margin: var(--sp-4) 0 0;
   justify-content: flex-start;
   text-decoration: none;
+  width: 100%;
+  min-height: 52px;
+  padding: var(--sp-3) var(--sp-4);
+  font-size: 1rem;
+  white-space: normal;
+  text-align: left;
 }
 .rail-nav__spacer { flex: 1; }
 .rail-nav__account {

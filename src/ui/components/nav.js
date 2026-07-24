@@ -60,6 +60,19 @@ function renderTabbar(activeRoute, addMenuOpen) {
  * always in the DOM (display:none below that width), same pattern as the
  * mobile tab bar.
  *
+ * v3 DESKTOP-STRETCH (ruling item 5): the flex spacer used to sit BETWEEN
+ * the contextual button and the account chip, so only the account chip got
+ * pushed to the bottom while the button sat right under the nav items.
+ * Niko ruled the button itself belongs anchored at the rail's bottom too
+ * (generously sized, present on every screen). Moving the SAME spacer div
+ * to sit right after the nav items instead does exactly that: it now
+ * absorbs all the leftover vertical space above BOTH the button and the
+ * account chip, pinning that whole group to the bottom as one unit, the
+ * flex-column equivalent of the "margin-top: auto" pattern Niko described,
+ * built from a piece this file already had rather than a new rule (and it
+ * degrades safely too: on the few routes with no contextual action at all,
+ * the spacer alone still pins the account chip down exactly as before).
+ *
  * @param {string} activeRoute
  * @param {{label:string, href:string}} contextualAction the per-page action (N3)
  * @param {{username:string}|null} account
@@ -87,11 +100,11 @@ function renderRailNav(activeRoute, contextualAction, account) {
         Throughline
       </a>
       <div class="rail-nav__items">${items}</div>
+      <div class="rail-nav__spacer"></div>
       ${contextualAction ? `
         <a class="btn btn--primary rail-nav__contextual" id="rail-contextual-btn" href="${contextualAction.href}">
           ${icons.plus()}<span id="rail-contextual-label">${escapeHtml(contextualAction.label)}</span>
         </a>` : ""}
-      <div class="rail-nav__spacer"></div>
       ${account ? `
         <a class="rail-nav__account" href="#/settings/account">
           <span class="rail-nav__avatar" aria-hidden="true">${escapeHtml(initial)}</span>

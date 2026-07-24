@@ -96,4 +96,32 @@
   --rail-width: 210px;
   --list-rail-width: 320px;
   --desktop-breakpoint: 960px;
+
+  /* v3 DESKTOP-STRETCH (Niko's direct ruling, 2026-07-24): the "calm 720px
+     spine" from frontend-spec-v3.md section 5 is OVERRULED at desktop widths.
+     These four numbers are the single source of truth for the new wide,
+     left-anchored shell, so "tune the exact cap by eye" only ever means
+     changing a number in ONE place, never hunting through base.css/
+     screens.css for every spot 1700 or 48 got typed by hand.
+       --shell-max-width: how wide the main content column is allowed to
+         get before we stop adding more (min(90%, this) in base.css), so an
+         ultraviolet 4K monitor doesn't turn Throughline into one giant
+         run-on line of chrome.
+       --shell-left-gutter: the fixed breathing room between the rail nav
+         and the content's left edge, replacing the old "center everything"
+         math that used to dump all the leftover width as one dead strip on
+         the right (aliased to the existing --sp-12 so there is exactly one
+         48px in the whole system, not two that could quietly drift apart).
+       --content-panel-width: the narrower cap for anything shaped like a
+         FORM or a single RECORD (the partner/event card, Settings
+         sub-pages): these stay readable even though the shell around them
+         got wide, the readability guardrail from Niko's ruling item 3.
+       --prose-max-width: the cap for free-running paragraph TEXT
+         specifically (about 70 characters per line, the classic
+         comfortable-reading sweet spot), so a sentence never has to stretch
+         edge-to-edge across a wide monitor to be read. */
+  --shell-max-width: 1700px;
+  --shell-left-gutter: var(--sp-12); /* 48px */
+  --content-panel-width: 720px;
+  --prose-max-width: 70ch;
 }

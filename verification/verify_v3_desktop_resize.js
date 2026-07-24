@@ -122,40 +122,58 @@ async function main() {
   });
   check("LIVE resize to 1280px: main pane does not double-render the phone partner list", mainListDuplicated === 0);
 
-  // v3 desktop-fix round (Edelgard, D1/D2/D3): STRENGTHENED per the gate's
-  // own instruction. The checks above only ever asserted .rail-nav's
+  // v3 desktop-fix round (Edelgard, D1/D3): STRENGTHENED per that round's
+  // own gate instruction. The checks above only ever asserted .rail-nav's
   // `display` MODE (flex vs none), which is exactly the class of assertion
   // that stayed green on the broken layout too: .rail-nav genuinely WAS
-  // display:flex at desktop width before this fix, it just collapsed to
-  // its own content height (~495px of a 900px-tall viewport here) instead
-  // of filling the shell, because #nav-wrap (its parent) was never a flex
-  // container. A display-mode check alone can never catch that class of
-  // bug again; a real geometry readout can. Also asserts the phone header
-  // is gone at desktop width (D3) and .app-shell is horizontally balanced,
-  // not flush against the rail with a dead gutter on the far side (D2),
-  // BOTH on this exact live-resize path, not just a fresh boot.
+  // display:flex at desktop width before that fix, it just collapsed to
+  // its own content height instead of filling the shell, because
+  // #nav-wrap (its parent) was never a flex container. A display-mode
+  // check alone can never catch that class of bug again; a real geometry
+  // readout can. D1/D3 are unaffected by this round's changes and are
+  // still checked here on the live-resize path, not just a fresh boot.
+  //
+  // v3 DESKTOP-STRETCH round (Edelgard, 2026-07-24): the OLD third check
+  // here asserted .app-shell was horizontally BALANCED (left gap equals
+  // right gap), which was correct for the old "calm centered spine" design
+  // but is now, on purpose, exactly the WRONG shape: Niko's ruling replaces
+  // that centered spine with a wide, fluid, LEFT-ANCHORED shell (a fixed
+  // 48px gutter past the rail/list-rail, capped at 1700px, no more auto
+  // margin soaking up the right side). Re-pointed to the new geometry
+  // (ruling items 1 and 2), and a NEW check added for the contextual
+  // button's rail-bottom anchor (ruling item 5), since a live mid-session
+  // resize is exactly the kind of path that could silently skip a CSS rule
+  // a fresh-boot-only test would never catch.
+  const SHELL_MAX_WIDTH = 1700;
+  const SHELL_LEFT_GUTTER = 48;
   const shellGeometryAtDesktop = await page.evaluate(() => {
     const rail = document.querySelector(".rail-nav");
     const shell = document.querySelector(".app-shell");
     const headerWrap = document.getElementById("app-header-wrap");
     const listRail = document.getElementById("desktop-list-rail");
+    const contextualBtn = document.getElementById("rail-contextual-btn");
+    const accountChip = document.querySelector(".rail-nav__account");
     const railRect = rail.getBoundingClientRect();
     const shellRect = shell.getBoundingClientRect();
     const listRailRect = listRail ? listRail.getBoundingClientRect() : null;
     // On Partners (where this check runs) the desktop list-rail is a real,
-    // non-empty sibling BETWEEN the nav rail and .app-shell; the "left gap"
-    // that must balance against the right gap is measured from whichever
-    // of those two actually sits immediately left of .app-shell, or the
-    // first live run of this exact check (comparing against the bare
-    // rail's edge while a 320px list-rail sat in between) reports a false
-    // imbalance that has nothing to do with D2.
+    // non-empty sibling BETWEEN the nav rail and .app-shell; the shell's
+    // left edge is measured from whichever of those two actually sits
+    // immediately left of .app-shell, same convention as
+    // verify_v3_desktop_shell.js's readShellGeometry.
     const leftEdge = listRailRect && listRailRect.width > 0 ? listRailRect.right : railRect.right;
     return {
+      innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
       railHeight: railRect.height,
+      railTop: railRect.top,
+      railBottom: railRect.bottom,
       headerWrapDisplay: getComputedStyle(headerWrap).display,
-      shellLeftGap: shellRect.left - leftEdge,
-      shellRightGap: window.innerWidth - shellRect.right,
+      shellLeft: shellRect.left,
+      shellWidth: shellRect.width,
+      leftEdge,
+      contextualBottom: contextualBtn ? contextualBtn.getBoundingClientRect().bottom : null,
+      accountTop: accountChip ? accountChip.getBoundingClientRect().top : null,
     };
   });
   check(
@@ -167,8 +185,22 @@ async function main() {
     shellGeometryAtDesktop.headerWrapDisplay === "none"
   );
   check(
-    "LIVE resize to 1280px: .app-shell is horizontally balanced between the rail and the viewport edge, not flush-left with a dead gutter (D2)",
-    Math.abs(shellGeometryAtDesktop.shellLeftGap - shellGeometryAtDesktop.shellRightGap) <= 2
+    "LIVE resize to 1280px: shell's left edge sits at rail width + ~48px, left-anchored not centered (ruling item 2)",
+    Math.abs((shellGeometryAtDesktop.shellLeft - shellGeometryAtDesktop.leftEdge) - SHELL_LEFT_GUTTER) <= 2
+  );
+  {
+    const available = shellGeometryAtDesktop.innerWidth - shellGeometryAtDesktop.leftEdge - SHELL_LEFT_GUTTER;
+    const expectedWidth = Math.min(available, SHELL_MAX_WIDTH);
+    check(
+      "LIVE resize to 1280px: shell width matches the new wide/fluid cap (ruling item 1)",
+      Math.abs(shellGeometryAtDesktop.shellWidth - expectedWidth) <= 3
+    );
+  }
+  check(
+    "LIVE resize to 1280px: the contextual button is anchored right above the account chip at the rail's bottom (ruling item 5)",
+    shellGeometryAtDesktop.contextualBottom !== null &&
+      shellGeometryAtDesktop.accountTop !== null &&
+      Math.abs(shellGeometryAtDesktop.accountTop - shellGeometryAtDesktop.contextualBottom) <= 30
   );
 
   // ---- LIVE resize BACK to PHONE width, no reload ----

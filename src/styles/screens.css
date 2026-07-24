@@ -446,10 +446,20 @@ a.partner-row { text-decoration: none; display: block; }
    either desktop-gated in JS (isDesktopWidth()) or CSS-inert on phone.
    ============================================================================ */
 
-/* ---- Today (desktop): center spine + right context rail (section 5.3) ---- */
+/* ---- Today (desktop): center spine + right context rail (section 5.3) ----
+   v3 DESKTOP-STRETCH (ruling item 4): the aside column widens from 260px to
+   320px, reusing --list-rail-width (tokens.css) rather than a second magic
+   number, so the "Coming up"/"Backup"/"This device" cards read as a real
+   context RAIL (the same width as the Partners/Events master-detail list
+   rail) instead of a narrow afterthought squeezed against the edge. The
+   left column stays `1fr`, which is exactly what makes this land the aside
+   flush against the SHELL's own right edge automatically: `1fr` soaks up
+   every pixel the now-wide shell has to give before the fixed-width aside
+   column, so there is no separate "push it to the right" rule to write or
+   maintain here, the grid math already does it. */
 .today-grid { display: block; }
 @media (min-width: 960px) {
-  .today-grid { display: grid; grid-template-columns: 1fr 260px; gap: var(--sp-6); align-items: start; }
+  .today-grid { display: grid; grid-template-columns: 1fr var(--list-rail-width); gap: var(--sp-6); align-items: start; }
 }
 .today-grid__aside { display: flex; flex-direction: column; gap: var(--sp-3); }
 .ctxbox {

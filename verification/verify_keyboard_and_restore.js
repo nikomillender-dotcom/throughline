@@ -86,6 +86,17 @@ async function main() {
   await page.click("#confirm-card-archive");
   await page.waitForFunction(() => location.hash === "#/partners");
 
+  // Pre-existing flake, found (and fixed here) during the v3 desktop-stretch
+  // round's full-suite sweep, confirmed via stash-and-compare against clean
+  // f4dabf4 to be unrelated to that round's own changes: `waitForFunction`
+  // above only waits for the HASH to flip to "#/partners", not for
+  // partners.js's own async mount() (it awaits ctx.store.listContacts(...)
+  // before setting main.innerHTML) to actually finish painting the search
+  // form #show-archived lives in. A `page.$` immediately after can race that
+  // paint and return null on a slower run. waitForSelector fixes the actual
+  // race (wait for the real element to exist) instead of adding a blind
+  // sleep that would just narrow the window without closing it.
+  await page.waitForSelector("#show-archived", { timeout: 5000 });
   const showArchived = await page.$("#show-archived");
   await showArchived.click();
   await new Promise((r) => setTimeout(r, 300));

@@ -242,7 +242,19 @@ function resolveRoute(route, params, query) {
 
 /** v3 (section 5.2, N3): the desktop contextual action button's per-page
  *  label + destination. Returns null where no contextual action makes sense
- *  (Settings, forms, auth, onboarding, migration review). */
+ *  (forms, auth, onboarding, migration review).
+ *
+ *  v3 DESKTOP-STRETCH addendum (ruling item 5): Niko's ruling requires this
+ *  button "present and uniform on EVERY app page," naming the five rail
+ *  destinations explicitly (Today, Partners, Events, Archive, Settings).
+ *  Settings used to fall through to null (frontend-spec-v3.md section 5.2
+ *  never gave it its own contextual label, there being no obvious single
+ *  "add" action from inside Settings). Rather than invent new button copy
+ *  (THL-CONTRACT-v3's copy is frozen, and this label isn't even part of
+ *  that contract, it is app.js's own CONTEXTUAL_ACTION map), Settings reuses
+ *  the exact same "Log an interaction" label + destination Today already
+ *  uses: it is the one action that makes sense from literally anywhere in
+ *  the app, and it means zero new strings anywhere. */
 function computeContextualAction(route, mod, params) {
   if (route === "today") return CONTEXTUAL_ACTION.today;
   if (route === "partners") {
@@ -251,6 +263,7 @@ function computeContextualAction(route, mod, params) {
   }
   if (route === "events") return CONTEXTUAL_ACTION.events;
   if (route === "log") return CONTEXTUAL_ACTION.log;
+  if (route === "settings") return CONTEXTUAL_ACTION.today;
   return null;
 }
 
@@ -260,6 +273,15 @@ async function dispatch() {
   const header = document.getElementById("app-header-wrap");
   const navWrap = document.getElementById("nav-wrap");
   const listRail = document.getElementById("desktop-list-rail");
+  // v3 DESKTOP-STRETCH: "center-shell" is the one signal base.css needs to
+  // tell the two pre-login-shaped screens (real auth routes, and
+  // onboarding) apart from every real in-app screen. Everywhere else the
+  // shell is now wide and left-anchored (Niko's ruling); these two stay the
+  // old centered card, since a rail-less wizard/login card centered on the
+  // page reads right and a rail-less wizard card shoved toward the left
+  // third of a 2560px monitor does not. Toggled (not just added) so a stale
+  // class can never survive past the route that set it.
+  const desktopBody = document.getElementById("desktop-body");
 
   // A route change always closes the Add pop-menu first (defensive; in the
   // normal flow the menu already closes itself before navigating).
@@ -282,6 +304,7 @@ async function dispatch() {
     navWrap.style.display = "none";
     navWrap.innerHTML = "";
     listRail.innerHTML = "";
+    desktopBody.classList.add("center-shell"); // v3 DESKTOP-STRETCH, ruling item 6
     document.title = `${route === "signup" ? "Create your account" : route === "reset" ? "Reset your password" : "Sign in"} · ${APP_NAME}`;
     main.innerHTML = "";
     const unmount = await AUTH_ROUTES[route].mount(main, ctx, params, { query });
@@ -320,6 +343,11 @@ async function dispatch() {
 
   header.style.display = route === "onboarding" ? "none" : "";
   navWrap.style.display = route === "onboarding" ? "none" : "";
+  // v3 DESKTOP-STRETCH, ruling item 6: onboarding gets the SAME centered-card
+  // treatment as the real auth routes above (self-correcting every dispatch:
+  // "on" for onboarding, "off" for every other signed-in route, so this can
+  // never stick around past the screen that needed it).
+  desktopBody.classList.toggle("center-shell", route === "onboarding");
 
   const { mod, params: mountParams } = resolveRoute(route, params, query);
   const contextualAction = route === "onboarding" ? null : computeContextualAction(route, mod, mountParams);

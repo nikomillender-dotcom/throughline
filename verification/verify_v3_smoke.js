@@ -93,13 +93,22 @@ async function main() {
   const contextualLabel = await page.$eval("#rail-contextual-label", (el) => el.textContent.trim()).catch(() => "(missing)");
   console.log("Rail contextual label on Today:", contextualLabel);
 
-  // v3 desktop-fix round (Edelgard, D1/D2/D3 STRENGTHENED): a bare `display`
-  // readout above stays green even on the broken pre-fix layout (.rail-nav
-  // really was display:flex, it just collapsed to ~495px of content height
-  // instead of filling the shell). Real geometry is the only readout that
-  // can catch that class of regression; also checks the shipped phone
-  // header is truly gone (D3) and .app-shell sits balanced between the
-  // rail and the viewport edge, not flush-left with a dead gutter (D2).
+  // v3 desktop-fix round (Edelgard, D1/D3): a bare `display` readout above
+  // stays green even on the broken pre-fix layout (.rail-nav really was
+  // display:flex, it just collapsed to ~495px of content height instead of
+  // filling the shell). Real geometry is the only readout that can catch
+  // that class of regression; also checks the shipped phone header is
+  // truly gone (D3).
+  //
+  // v3 DESKTOP-STRETCH round (Edelgard, 2026-07-24): the OLD third check
+  // here asserted .app-shell was balanced (left gap equals right gap,
+  // "D2"), which Niko's direct ruling now OVERRULES on purpose: the shell
+  // is wide, fluid, and LEFT-ANCHORED (a fixed 48px gutter, no more
+  // matching auto margin on the right). Re-pointed to that new geometry so
+  // this smoke test does not report a false "regression" on every correct
+  // desktop screen from here on.
+  const SHELL_MAX_WIDTH = 1700;
+  const SHELL_LEFT_GUTTER = 48;
   const shellGeom = await page.evaluate(() => {
     const rail = document.querySelector(".rail-nav");
     const shell = document.querySelector(".app-shell");
@@ -107,11 +116,13 @@ async function main() {
     const railRect = rail.getBoundingClientRect();
     const shellRect = shell.getBoundingClientRect();
     return {
+      innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
       railHeight: railRect.height,
       headerWrapDisplay: getComputedStyle(headerWrap).display,
-      shellLeftGap: shellRect.left - railRect.right,
-      shellRightGap: window.innerWidth - shellRect.right,
+      shellLeft: shellRect.left,
+      shellWidth: shellRect.width,
+      railRight: railRect.right,
     };
   });
   console.log("Desktop shell geometry:", JSON.stringify(shellGeom));
@@ -121,8 +132,14 @@ async function main() {
   if (shellGeom.headerWrapDisplay !== "none") {
     errors.push(`D3 regression: #app-header-wrap is visible at desktop width (display: ${shellGeom.headerWrapDisplay})`);
   }
-  if (Math.abs(shellGeom.shellLeftGap - shellGeom.shellRightGap) > 2) {
-    errors.push(`D2 regression: .app-shell is not balanced (left gap ${shellGeom.shellLeftGap}, right gap ${shellGeom.shellRightGap})`);
+  const shellLeftGutter = shellGeom.shellLeft - shellGeom.railRight;
+  if (Math.abs(shellLeftGutter - SHELL_LEFT_GUTTER) > 2) {
+    errors.push(`ruling item 2 regression: shell is not left-anchored at rail width + 48px (measured gutter ${shellLeftGutter})`);
+  }
+  const available = shellGeom.innerWidth - shellGeom.railRight - SHELL_LEFT_GUTTER;
+  const expectedShellWidth = Math.min(available, SHELL_MAX_WIDTH);
+  if (Math.abs(shellGeom.shellWidth - expectedShellWidth) > 3) {
+    errors.push(`ruling item 1 regression: shell width ${shellGeom.shellWidth} does not match the wide/fluid cap (expected ~${expectedShellWidth})`);
   }
 
   // D4: the greeting must never interpolate the unset "You" placeholder as

@@ -214,27 +214,39 @@ main#app-main {
      query; zero effect on phone. */
   #app-header-wrap { display: none; }
 
-  /* D2 fix: the desktop override below used to set `margin-left: 0` only,
-     leaving margin-right at the base rule's "auto" (.app-shell { margin: 0
-     auto } above). In a flex row, an auto LEFT margin of 0 plus an auto
-     RIGHT margin means ALL the leftover width past the 720px cap collects
-     on the right as dead space, and the whole spine (plus the right
-     context rail nested inside it, e.g. Today's "Coming up"/"Backup"/
-     "This device" cards) reads as crammed against the left rail with a
-     wide empty gutter beyond it: confirmed live at 2560px wide, .app-shell
-     sat at x:210 (flush against the 210px rail nav) with its right edge at
-     x:930, leaving 1630px of dead page background, exactly the "everything
-     crams top-left, the right third is dead space" defect. Dropping the
-     one-sided override restores real centering (both margins auto) within
-     whatever width .app-shell actually has left after the rail nav (and,
-     on Partners/Events/Settings, the list rail too), which is what
-     frontend-spec-v3.md section 5 calls the calm, centered spine, "rails
-     balanced" on either side, not a busier or a lopsided center. */
+  /* v3 DESKTOP-STRETCH (Niko's direct ruling, 2026-07-24, OVERRULES
+     frontend-spec-v3.md section 5's "calm 720px spine"): the earlier D2 fix
+     (this comment used to describe it) correctly restored SYMMETRIC
+     centering, both margins auto splitting the leftover width evenly. Niko
+     looked at that result on his own 2560x1440 screen and ruled it still
+     wrong in a different way: a calm centered column on a huge monitor just
+     means a calm centered column with a HUGE dead strip on BOTH sides
+     instead of one on the right, and he would rather that width go to work
+     (a wider reading column, a wider context rail) than sit empty. New
+     rule: the shell goes wide and FLUID (grows with the window, capped at
+     --shell-max-width so it never becomes one absurd run-on line on a truly
+     enormous display), and it is LEFT-ANCHORED, not centered: a fixed
+     --shell-left-gutter (48px) of breathing room after the rail nav (and
+     the list rail, when one is present), then content starts. No more auto
+     margin on the right; whatever width is left past the cap is allowed to
+     just be quiet background, the same way most modern wide-screen apps
+     (Slack, Gmail, Linear) leave a comfortable but not perfectly centered
+     margin rather than mathematically balancing both sides. The narrower
+     720px measure is NOT gone, it moves to var(--content-panel-width): a
+     real regression-avoidance measure, since character cards, forms, and
+     free-running paragraph text still need their OWN cap so a 2560px
+     monitor can't stretch a sentence or a form input edge-to-edge; see the
+     #app-main and prose rules further down this same media query. Auth and
+     onboarding screens are the ONE deliberate exception (ruling item 6:
+     "pre-login screens are not part of the ruling"); #desktop-body.
+     center-shell below restores the OLD centered-card look for exactly
+     those, see app.js for where that class gets toggled. */
   .app-shell {
     padding-left: var(--sp-6);
     padding-right: var(--sp-6);
-    margin: 0 auto;
-    max-width: 720px;
+    margin-left: var(--shell-left-gutter);
+    margin-right: 0;
+    max-width: min(90%, var(--shell-max-width));
     flex: 1 1 auto;
   }
   main#app-main { padding-bottom: var(--sp-8); }
@@ -246,6 +258,60 @@ main#app-main {
     background: #FBF9F4;
     padding: var(--sp-4) var(--sp-3);
     overflow-y: auto;
+  }
+
+  /* Ruling item 6: auth screens (sign in / sign up / reset / the recovery-
+     PIN vault reveal) and onboarding keep the ORIGINAL centered-card look.
+     Both already hide the rail nav (#nav-wrap gets display:none inline,
+     app.js), so .app-shell is effectively the only real flex item in
+     #desktop-body's row for these routes; without this override it would
+     still pick up the new wide/left-anchored rule above and shove a narrow
+     380px auth card off toward the left third of a 2560px screen instead of
+     the middle. app.js toggles this class: on for every signed-out auth
+     route AND for #/onboarding, off for every other signed-in route. */
+  #desktop-body.center-shell .app-shell {
+    max-width: var(--content-panel-width);
+    margin: 0 auto;
+  }
+
+  /* Ruling item 3, the readability guardrail: the shell is wide now, but a
+     sentence stretched edge-to-edge across a 2560px monitor is genuinely
+     harder to read (your eye loses the line on the way back to the left
+     margin), so free-running prose text gets its own cap, about 70
+     characters per line, the same measure typesetters have used forever for
+     comfortable reading. This is deliberately narrower than the rules
+     below: CARDS, LIST ROWS, and GRIDS are explicitly allowed to stretch
+     (Niko's own words), only loose paragraph-shaped text is capped. Scoped
+     inside this desktop-only media query on purpose, belt-and-suspenders
+     with phone's own much-narrower viewport already making this a no-op
+     there: the phone-pixel-identical proof screenshots must show ZERO
+     chance of this rule ever touching a phone layout. */
+  p, .field__help, .field__error, .field__warning,
+  .vault__body, .vault__caution, .card-info dd {
+    max-width: var(--prose-max-width);
+  }
+
+  /* The "what else needs to move" sweep: everything in this app was
+     designed at 720px, so most SCREENS (a form, a character card, a
+     Settings sub-page) still want that same narrower, readable column even
+     though the SHELL around them is now wide; only Today's own grid and the
+     three list screens (Partners/Events/Archive, which all share the exact
+     same .filter-row markup at their top) are deliberately grid/list-
+     shaped and WANT the full wide shell (rows and grids may stretch, per
+     the ruling). Rather than hunt down and re-cap every individual form/
+     card view file one by one, #app-main gets ONE default narrow cap, and
+     :has() (already used elsewhere in this codebase, see
+     components.css's .segmented label:has(...)) opts the two wide shapes
+     back OUT by their own existing, already-distinctive markup, so no
+     per-file changes were needed to cover partner/event forms, the
+     interaction/activity forms, every Settings sub-page, the character
+     cards, and the migration-review screen all at once. */
+  #app-main {
+    max-width: var(--content-panel-width);
+  }
+  #app-main:has(> .today-grid),
+  #app-main:has(> .filter-row) {
+    max-width: none;
   }
 }
 @media (max-width: 959px) {

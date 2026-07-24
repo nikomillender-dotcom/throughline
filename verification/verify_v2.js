@@ -477,16 +477,17 @@ async function testOfflineInstall(browser) {
     return { regCount: regs.length, cacheNames };
   });
   check("a service worker registration exists", swInfo.regCount > 0);
-  // v3 trial-fix round: bumped again to v7 (real content changes inside
-  // seven already-precached files: the mobile create-account fix, the
-  // sign-out+confirm UX ruling, the deleted email-promise copy). Keeping
-  // this suite's literal current rather than re-litigating the supersession
-  // every run (same pattern as every prior bump before it).
-  check("CACHE_NAME is bumped to throughline-shell-v7", swInfo.cacheNames.includes("throughline-shell-v7"));
-  check("the stale v6 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v6"));
+  // v3 desktop-stretch round: bumped again to v8 (real content changes
+  // inside six already-precached files: tokens.css, base.css,
+  // components.css, screens.css, app.js, nav.js, for Niko's wide/left-
+  // anchored desktop shell ruling). Keeping this suite's literal current
+  // rather than re-litigating the supersession every run (same pattern as
+  // every prior bump before it, v4 through v7).
+  check("CACHE_NAME is bumped to throughline-shell-v8", swInfo.cacheNames.includes("throughline-shell-v8"));
+  check("the stale v7 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v7"));
 
   const cachedFiles = await page.evaluate(async () => {
-    const cache = await caches.open("throughline-shell-v7");
+    const cache = await caches.open("throughline-shell-v8");
     const keys = await cache.keys();
     return keys.map((k) => new URL(k.url).pathname);
   });

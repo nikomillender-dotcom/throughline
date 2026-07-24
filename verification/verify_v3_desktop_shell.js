@@ -1,33 +1,63 @@
-// Desktop shell regression suite (Edelgard, v3 desktop-fix round,
-// 2026-07-21). Niko's first real desktop trial of v3 found FOUR real shell
-// defects, all traced to the SHARED chrome every route renders through
-// (#desktop-body > #nav-wrap + #desktop-list-rail + .app-shell), which is
-// exactly why this suite sweeps EVERY route the brief named rather than
-// asserting once on Today:
+// Desktop shell regression suite (Edelgard).
+//
+// v3 desktop-fix round (2026-07-21) found FOUR real shell defects from
+// Niko's FIRST desktop trial, all traced to the SHARED chrome every route
+// renders through (#desktop-body > #nav-wrap + #desktop-list-rail +
+// .app-shell), which is exactly why this suite sweeps EVERY route the brief
+// names rather than asserting once on Today:
 //
 //   D1: .rail-nav (the desktop left rail) collapsed to its own content
-//       height (~495px of a 1440px-tall viewport) instead of filling the
-//       shell, because its parent #nav-wrap was never a flex container.
-//   D2: .app-shell's desktop override zeroed margin-left only, leaving
-//       margin-right at "auto", so ALL the leftover width past the 720px
-//       cap piled up on the right: the spine sat flush against the rail
-//       with a huge dead gutter, not the "calm centered spine, rails
-//       balanced" frontend-spec-v3.md section 5 asks for.
-//   D3: the shipped PHONE header (#app-header-wrap: wordmark + sync-chip
-//       slot) rendered at every width except onboarding, so "Throughline"
-//       and the sync status both appeared TWICE at desktop width (once
-//       from the rail, once from the leftover phone header).
-//   D4: settings.userName's real, honest v1/v2-era default ("You") was
-//       never seeded from the account's own username at signup, despite
-//       THL-CONTRACT-v3's own AccountInfo.username comment saying it
-//       should be; the greeting interpolated the placeholder as if it
-//       were a real name ("Here's what's due, You.").
+//       height instead of filling the shell, because its parent #nav-wrap
+//       was never a flex container. STILL CHECKED below (untouched by this
+//       round's changes).
+//   D2: RETIRED as a check this round. The old fix restored SYMMETRIC
+//       centering (both margins auto); Niko's v3 DESKTOP-STRETCH ruling
+//       (2026-07-24, see below) explicitly OVERRULES that centered-spine
+//       design in favor of a wide, LEFT-ANCHORED shell. The checks that
+//       used to assert "left gap equals right gap" would now FAIL on
+//       purpose on every correct desktop screen; they are replaced below by
+//       checks that assert the NEW left-anchored geometry instead. Auth and
+//       onboarding are the one deliberate exception (ruling item 6) and DO
+//       keep a "gap equals gap" style check, further down.
+//   D3: the shipped PHONE header rendered at every width except onboarding,
+//       duplicating the wordmark and sync status. STILL CHECKED below
+//       (untouched by this round's changes).
+//   D4: settings.userName's placeholder default ("You") was never seeded
+//       from the account's own username. STILL CHECKED below (untouched by
+//       this round's changes).
+//
+// v3 DESKTOP-STRETCH round (Edelgard, 2026-07-24): Niko reviewed a real
+// 2560x1440 screenshot of the D1-D4 fix, marked it up by hand, and issued a
+// direct design ruling that OVERRULES frontend-spec-v3.md section 5's "calm
+// 720px centered spine." The checks this round adds/replaces encode that
+// ruling as real geometry, not class names or eyeballed screenshots:
+//
+//   Ruling 1: the shell goes wide and FLUID, capped at --shell-max-width
+//       (1700px), instead of a fixed 720px.
+//   Ruling 2: the shell is LEFT-ANCHORED (a fixed 48px gutter past the rail/
+//       list-rail), not centered; the old "dead gutter" is gone because the
+//       leftover width now goes INTO the shell instead of sitting empty
+//       beside it.
+//   Ruling 3: prose text (paragraphs, help text) caps at ~70 characters per
+//       line even inside the wide shell; NOT directly geometry-tested here
+//       (a `ch`-unit cap is awkward to assert in device pixels reliably
+//       across fonts), so this one is confirmed by screenshot review
+//       instead (see the report). Cards/rows/grids are deliberately NOT
+//       capped, per Niko's own words.
+//   Ruling 4: Today's context rail (.today-grid__aside) widens to ~320px
+//       and lands flush against the shell's own right edge.
+//   Ruling 5: the contextual "Log an interaction"-family button anchors to
+//       the rail's bottom (previously it sat right under the nav items,
+//       with a big dead gap before the account chip), generously sized, and
+//       is now present on EVERY named app screen, including Settings
+//       (previously null there).
+//   Ruling 6: auth screens (sign in / sign up / reset / the recovery-PIN
+//       vault reveal) and onboarding keep the ORIGINAL centered-card look.
 //
 // Every check below reads real geometry/computed style/text content, not
-// class names or display-mode alone: a bare `display` readout on
-// .rail-nav stayed green on the BROKEN pre-fix layout too (it really was
-// display:flex, just collapsed in height), which is exactly the class of
-// weak assertion the fix round's own gate calls out to strengthen.
+// class names or display-mode alone, the same discipline the D1-D4 checks
+// already established (a bare `display` readout stays green on plenty of
+// broken layouts; a real getBoundingClientRect readout does not lie).
 //
 // Prerequisites: front-end dev server running (node server.js, port 5175).
 // Run:  node verification/verify_v3_desktop_shell.js
@@ -37,6 +67,14 @@ const { bootSignedIn } = require("./_v3AuthHelper.js");
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
 const BASE = process.env.THROUGHLINE_FRONTEND || "http://localhost:5175";
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Mirrors tokens.css's --shell-max-width / --shell-left-gutter / --list-
+// rail-width. Kept as plain numbers here (not read live from the page)
+// because the whole point of this suite is to prove the RENDERED pixels
+// match the ruling's own numbers, not to prove the CSS file matches itself.
+const SHELL_MAX_WIDTH = 1700;
+const SHELL_LEFT_GUTTER = 48;
+const ASIDE_WIDTH = 320;
 
 const results = [];
 const errors = [];
@@ -53,6 +91,8 @@ async function readShellGeometry(page) {
     const shell = document.querySelector(".app-shell");
     const headerWrap = document.getElementById("app-header-wrap");
     const listRail = document.getElementById("desktop-list-rail");
+    const contextualBtn = document.getElementById("rail-contextual-btn");
+    const accountChip = document.querySelector(".rail-nav__account");
     const railRect = rail.getBoundingClientRect();
     const shellRect = shell.getBoundingClientRect();
     const listRailRect = listRail ? listRail.getBoundingClientRect() : null;
@@ -67,10 +107,18 @@ async function readShellGeometry(page) {
       innerHeight: window.innerHeight,
       innerWidth: window.innerWidth,
       railHeight: railRect.height,
+      railTop: railRect.top,
+      railBottom: railRect.bottom,
       headerWrapDisplay: getComputedStyle(headerWrap).display,
-      shellLeftGap: shellRect.left - leftEdge,
-      shellRightGap: window.innerWidth - shellRect.right,
+      shellLeft: shellRect.left,
+      shellWidth: shellRect.width,
+      leftEdge,
       visibleWordmarkCount: wordmarkNodes.length,
+      hasContextualBtn: !!contextualBtn,
+      contextualHeight: contextualBtn ? contextualBtn.getBoundingClientRect().height : 0,
+      contextualTop: contextualBtn ? contextualBtn.getBoundingClientRect().top : null,
+      contextualBottom: contextualBtn ? contextualBtn.getBoundingClientRect().bottom : null,
+      accountTop: accountChip ? accountChip.getBoundingClientRect().top : null,
     };
   });
 }
@@ -79,7 +127,46 @@ function assertShellGeometry(routeLabel, g) {
   check(`${routeLabel}: rail-nav fills the full viewport height (D1)`, Math.abs(g.railHeight - g.innerHeight) <= 2);
   check(`${routeLabel}: the shipped phone header is hidden, no duplicate chrome (D3)`, g.headerWrapDisplay === "none");
   check(`${routeLabel}: exactly one visible "Throughline" wordmark (D3)`, g.visibleWordmarkCount === 1);
-  check(`${routeLabel}: .app-shell is balanced (not flush-left with a dead gutter) (D2)`, Math.abs(g.shellLeftGap - g.shellRightGap) <= 2);
+
+  // Ruling item 2: left-anchored, not centered. The shell's own left edge
+  // (its margin/border box) sits a fixed 48px past whatever is immediately
+  // to its left (the rail nav, or the list rail when one is present).
+  check(
+    `${routeLabel}: shell's left edge sits at rail width + ~48px, left-anchored not centered (ruling item 2)`,
+    Math.abs((g.shellLeft - g.leftEdge) - SHELL_LEFT_GUTTER) <= 2
+  );
+
+  // Ruling item 1: wide and fluid, capped at --shell-max-width (1700px).
+  // "Fluid" means the shell fills whatever space is actually left after
+  // the rail/list-rail and the fixed gutter, up to that cap, never past it
+  // and never short of it either (the old test would have called a shell
+  // stuck at 720px here a PASS; this one calls it a FAIL, on purpose).
+  const available = g.innerWidth - g.leftEdge - SHELL_LEFT_GUTTER;
+  const expectedWidth = Math.min(available, SHELL_MAX_WIDTH);
+  check(
+    `${routeLabel}: shell width matches the new wide/fluid cap, min(available, 1700px) (ruling item 1)`,
+    Math.abs(g.shellWidth - expectedWidth) <= 3
+  );
+
+  // Ruling item 5: present on every named screen (Settings used to be
+  // null), generously sized, anchored at the rail's bottom directly above
+  // the account chip (not clustered up near the nav items the way the OLD
+  // layout put it).
+  check(`${routeLabel}: the contextual action button is present (ruling item 5)`, g.hasContextualBtn);
+  if (g.hasContextualBtn) {
+    check(`${routeLabel}: contextual button is generously sized (>=48px tall)`, g.contextualHeight >= 48);
+    const railMid = g.railTop + (g.railBottom - g.railTop) * 0.5;
+    check(
+      `${routeLabel}: contextual button sits in the bottom half of the rail, not up by the nav items (ruling item 5)`,
+      g.contextualTop > railMid
+    );
+    if (g.accountTop !== null) {
+      check(
+        `${routeLabel}: contextual button sits directly above the account chip, one bottom-anchored group (ruling item 5)`,
+        Math.abs(g.accountTop - g.contextualBottom) <= 30
+      );
+    }
+  }
 }
 
 async function main() {
@@ -123,6 +210,23 @@ async function main() {
   greeting = await page.$eval(".greeting", (el) => el.textContent).catch(() => "");
   check("Today: greeting never reads the bare placeholder pattern (D4)", !/,\s*You\.?\s*$/.test(greeting));
 
+  // Ruling item 4: Today's context rail widens to ~320px and lands flush
+  // against the shell's own right edge (not the viewport's right edge).
+  const asideGeom = await page.evaluate(() => {
+    const shell = document.querySelector(".app-shell");
+    const aside = document.querySelector(".today-grid__aside");
+    if (!aside) return null;
+    const shellRect = shell.getBoundingClientRect();
+    const asideRect = aside.getBoundingClientRect();
+    const shellPaddingRight = parseFloat(getComputedStyle(shell).paddingRight) || 0;
+    return { width: asideRect.width, gapFromShellRight: shellRect.right - asideRect.right, shellPaddingRight };
+  });
+  check("Today: context rail widened to ~320px (ruling item 4)", !!asideGeom && Math.abs(asideGeom.width - ASIDE_WIDTH) <= 2);
+  check(
+    "Today: context rail's right edge lands at the shell's own right edge, not the viewport's (ruling item 4)",
+    !!asideGeom && Math.abs(asideGeom.gapFromShellRight - asideGeom.shellPaddingRight) <= 3
+  );
+
   await page.evaluate(() => { location.hash = "#/partners"; });
   await wait(350);
   assertShellGeometry("Partners (list)", await readShellGeometry(page));
@@ -160,35 +264,50 @@ async function main() {
   await page.evaluate(() => { location.hash = "#/settings"; });
   await wait(350);
   assertShellGeometry("Settings (landing)", await readShellGeometry(page));
+  // Settings used to be the one named screen with NO contextual action at
+  // all (computeContextualAction returned null); ruling item 5 requires it
+  // present here too. assertShellGeometry above already checks presence +
+  // size + position; this confirms it carries real, non-empty label text
+  // (reusing the frozen "Log an interaction" copy, app.js), not just an
+  // empty shell of a button.
+  const settingsContextualLabel = await page.$eval("#rail-contextual-label", (el) => el.textContent.trim()).catch(() => "");
+  check("Settings: contextual button now has real label text, was entirely absent before this round (ruling item 5)", settingsContextualLabel.length > 0);
 
   await page.evaluate(() => { location.hash = "#/settings/account"; });
   await wait(350);
   assertShellGeometry("Settings (account)", await readShellGeometry(page));
 
   // ---- Auth screens (signed OUT): #nav-wrap/#desktop-list-rail are empty,
-  // but .app-shell's own centering fix (D2) still applies, since it is the
-  // one visible child left in the row; the wordmark check is skipped here
-  // (the rail wordmark does not exist signed-out, only the auth card's
-  // own, which the geometry helper does not special-case). ----
+  // and ruling item 6 keeps the ORIGINAL centered-card look here (the one
+  // deliberate exception to the wide/left-anchored ruling), enforced by
+  // #desktop-body.center-shell (base.css) which app.js toggles on for
+  // every signed-out route. Checked as real centering (gap equals gap) AND
+  // the narrower --content-panel-width cap, not the wide ruling's numbers. ----
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: "networkidle0" });
   await page.waitForFunction(() => location.hash === "#/signin", { timeout: 5000 });
   await wait(300);
-  const authGeom = await page.evaluate(() => {
+  const readAuthGeom = () => page.evaluate(() => {
+    const body = document.getElementById("desktop-body");
     const shell = document.querySelector(".app-shell");
     const shellRect = shell.getBoundingClientRect();
-    return { shellLeftGap: shellRect.left, shellRightGap: window.innerWidth - shellRect.right };
+    return {
+      shellLeftGap: shellRect.left,
+      shellRightGap: window.innerWidth - shellRect.right,
+      shellWidth: shellRect.width,
+      hasCenterShellClass: body.classList.contains("center-shell"),
+    };
   });
-  check("Sign-in screen: the auth card is horizontally centered (D2 shares .app-shell)", Math.abs(authGeom.shellLeftGap - authGeom.shellRightGap) <= 2);
+  const authGeom = await readAuthGeom();
+  check("Sign-in screen: #desktop-body carries the center-shell class (ruling item 6)", authGeom.hasCenterShellClass);
+  check("Sign-in screen: the auth card is horizontally centered (ruling item 6)", Math.abs(authGeom.shellLeftGap - authGeom.shellRightGap) <= 2);
+  check("Sign-in screen: shell keeps the OLD narrower 720px cap, not the new wide ruling (ruling item 6)", authGeom.shellWidth <= 722);
 
   await page.click('a[href="#/signup"]');
   await wait(300);
-  const signupGeom = await page.evaluate(() => {
-    const shell = document.querySelector(".app-shell");
-    const shellRect = shell.getBoundingClientRect();
-    return { shellLeftGap: shellRect.left, shellRightGap: window.innerWidth - shellRect.right };
-  });
-  check("Sign-up screen: the auth card is horizontally centered (D2 shares .app-shell)", Math.abs(signupGeom.shellLeftGap - signupGeom.shellRightGap) <= 2);
+  const signupGeom = await readAuthGeom();
+  check("Sign-up screen: #desktop-body carries the center-shell class (ruling item 6)", signupGeom.hasCenterShellClass);
+  check("Sign-up screen: the auth card is horizontally centered (ruling item 6)", Math.abs(signupGeom.shellLeftGap - signupGeom.shellRightGap) <= 2);
 
   // ---- The recovery-PIN vault (beat 2 of signup) ----
   const vaultUser = "shellvault" + Date.now();
@@ -197,12 +316,8 @@ async function main() {
   await page.evaluate(() => document.getElementById("signup-submit")?.click());
   await page.waitForSelector(".pindisp", { timeout: 5000 });
   await wait(300);
-  const vaultGeom = await page.evaluate(() => {
-    const shell = document.querySelector(".app-shell");
-    const shellRect = shell.getBoundingClientRect();
-    return { shellLeftGap: shellRect.left, shellRightGap: window.innerWidth - shellRect.right };
-  });
-  check("Recovery-PIN vault: horizontally centered (D2 shares .app-shell)", Math.abs(vaultGeom.shellLeftGap - vaultGeom.shellRightGap) <= 2);
+  const vaultGeom = await readAuthGeom();
+  check("Recovery-PIN vault: horizontally centered (ruling item 6)", Math.abs(vaultGeom.shellLeftGap - vaultGeom.shellRightGap) <= 2);
 
   // ---- D4 repair path: an account created BEFORE this fix shipped (like
   // Niko's own live trial account) must self-heal on its very next boot,
@@ -214,8 +329,22 @@ async function main() {
   await page.type("#si-password", "correcthorsebatterystaple");
   await page.evaluate(() => document.getElementById("signin-submit")?.click());
   await page.waitForFunction(() => location.hash === "#/onboarding" || location.hash === "#/today", { timeout: 5000 });
+
+  // ---- Ruling item 6 also covers onboarding: check centering BEFORE
+  // skipping it, since skipping navigates straight past this screen. ----
+  if ((await page.evaluate(() => location.hash)) === "#/onboarding") {
+    await wait(300);
+    const onboardGeom = await readAuthGeom();
+    check("Onboarding: #desktop-body carries the center-shell class (ruling item 6)", onboardGeom.hasCenterShellClass);
+    check("Onboarding: the wizard card is horizontally centered (ruling item 6)", Math.abs(onboardGeom.shellLeftGap - onboardGeom.shellRightGap) <= 2);
+  }
   const obSkip = await page.$("#ob-skip");
   if (obSkip) { await obSkip.click(); await wait(200); }
+
+  // Landing on #/today right after: center-shell must be OFF again (the
+  // toggle, not a one-way add, is what proves this can't stick around).
+  const todayAfterOnboardGeom = await readAuthGeom();
+  check("Today after onboarding: center-shell class is removed again (ruling item 6 toggle, not a one-way switch)", !todayAfterOnboardGeom.hasCenterShellClass);
 
   await page.evaluate(() => {
     const raw = localStorage.getItem("throughline:v1:store");
