@@ -59,6 +59,7 @@ async function main() {
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   const confirmVisible = await page.$eval(".auth-confirm", (el) => !!el.textContent.trim()).catch(() => false);
   console.log("Sign-in confirmation banner visible after account creation:", confirmVisible);
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", smokeUser);
   await page.type("#si-password", smokePass);
   await page.click("#signin-submit");

@@ -45,6 +45,7 @@ function localDateStr(d = new Date()) {
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   await page.waitForSelector("#signin-form");
   await page.screenshot({ path: path.join(OUT, "viewport-00d-signin-confirm.png") });
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", shotsUser);
   await page.type("#si-password", shotsPass);
   await page.evaluate(() => document.getElementById("signin-submit")?.click());

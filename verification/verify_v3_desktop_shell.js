@@ -325,6 +325,7 @@ async function main() {
   await page.click("#pin-confirm-checkbox");
   await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", vaultUser);
   await page.type("#si-password", "correcthorsebatterystaple");
   await page.evaluate(() => document.getElementById("signin-submit")?.click());

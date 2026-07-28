@@ -126,6 +126,7 @@ async function addPartner(page, org, name) {
   // suite's own logic (which needs a live, authenticated session) continues.
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   await page.waitForSelector("#signin-form");
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");
@@ -152,6 +153,7 @@ async function addPartner(page, org, name) {
   await page.waitForSelector("#sign-out-btn");
   await clickClear(page, "#sign-out-btn");
   await page.waitForFunction(() => location.hash === "#/signin", { timeout: 5000 });
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");
@@ -180,6 +182,7 @@ async function addPartner(page, org, name) {
   await page.waitForSelector("#sign-out-btn");
   await clickClear(page, "#sign-out-btn");
   await page.waitForFunction(() => location.hash === "#/signin", { timeout: 5000 });
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");

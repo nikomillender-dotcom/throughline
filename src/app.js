@@ -33,6 +33,7 @@ import { mountAddMenu, closeAddMenu } from "./ui/components/addMenu.js";
 import { mountSyncChip, refreshSyncChipDisplay } from "./ui/components/syncChip.js";
 import { APP_NAME, CONTEXTUAL_ACTION } from "./ui/constants.js";
 import { escapeHtml, isDesktopWidth, watchDesktopBreakpoint } from "./ui/dom.js";
+import { initKeyboardAwareViewport } from "./ui/viewportKeyboard.js";
 
 import * as todayView from "./ui/views/today.js";
 import * as partnersView from "./ui/views/partners.js";
@@ -77,6 +78,12 @@ const SETTINGS_PAGES = {
 };
 
 const AUTH_ROUTES = { signin: signInView, signup: signUpView, reset: resetView };
+
+// v3 phone-auth-fix: start tracking the real, keyboard-aware visible height
+// as early as the module can run, well before boot() renders the first
+// screen a signed-out visitor sees (the sign-in card). See
+// viewportKeyboard.js's own header for the full story on why this exists.
+initKeyboardAwareViewport();
 
 // Construct the adapter PAIR based on the mode config. "supabase" is the
 // only mode where AuthStore is real too (Edelgard's SupabaseAuthStore);
@@ -309,8 +316,25 @@ async function dispatch() {
     main.innerHTML = "";
     const unmount = await AUTH_ROUTES[route].mount(main, ctx, params, { query });
     currentUnmount = typeof unmount === "function" ? unmount : null;
-    const h1 = main.querySelector("h1");
-    if (h1) { h1.setAttribute("tabindex", "-1"); h1.focus(); }
+    // v3 phone-auth-fix (2026-07-28), self-caught while wiring the sign-in
+    // username-prefill friction fix: this used to focus the heading
+    // UNCONDITIONALLY, which silently stole focus back from whatever the
+    // view's OWN mount() had just focused a moment earlier (every auth
+    // view ends its mount() with a deliberate `.focus()` call on its first
+    // real field, e.g. signIn.js's new "prefilled, so jump straight to
+    // password" behavior). Both focus calls run in the same tick, so the
+    // heading always won, meaning NONE of the views' own field auto-focus
+    // has actually been reaching the field since this line first shipped;
+    // confirmed live (a fresh #/signin mount left document.activeElement on
+    // the heading, not #si-username). Now this only falls back to the
+    // heading when the view left focus untouched (still inside main, e.g.
+    // document.body), so a view's own, more specific focus choice always
+    // wins, and screens that focus nothing still get the heading announced
+    // exactly as before.
+    if (!main.contains(document.activeElement)) {
+      const h1 = main.querySelector("h1");
+      if (h1) { h1.setAttribute("tabindex", "-1"); h1.focus(); }
+    }
     return;
   }
 

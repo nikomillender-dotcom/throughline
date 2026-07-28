@@ -335,8 +335,22 @@ fieldset.field {
   padding: 0;
   margin: 0 0 var(--sp-4) 0;
 }
+/* v3 phone-auth-fix (2026-07-28): input[type="password"] was missing from
+   this list entirely, a real, separate regression from this same emergency
+   round (not the keyboard bug above; found while reading the live
+   getComputedStyle of #su-password). Every password field in the app
+   (sign-up, sign-in, reset) was rendering as the bare, unstyled browser
+   default (confirmed live: 159x23px with a 2px inset border, versus the
+   326x44px every other field gets), because the ONLY rule that used to
+   style a password input was `.login-form input[type="password"]`
+   further down this file, a leftover from the RETIRED v1/v2 HTTP-mode
+   login screen (see app.js's own comment on showLoginForm's removal); that
+   class was never added to the v3 auth screens' real `<form>` markup, so
+   the rule has matched nothing since v3 auth shipped. Left the old dead
+   rule in place (harmless, zero risk) and simply added password to the
+   list every other real text-like field already uses. */
 input[type="text"], input[type="email"], input[type="tel"], input[type="date"],
-input[type="time"], input[type="search"], select, textarea {
+input[type="time"], input[type="search"], input[type="password"], select, textarea {
   width: 100%;
   min-height: 44px;
   padding: var(--sp-2) var(--sp-3);
@@ -711,12 +725,42 @@ dialog.confirm-dialog::backdrop {
 }
 .fs-popup__actions { margin-top: var(--sp-3); }
 
-/* ---- Auth screens (section 3). Signed-out, ONLY these render, no nav, no chrome. ---- */
+/* ---- Auth screens (section 3). Signed-out, ONLY these render, no nav, no chrome. ----
+   v3 phone-auth-fix (2026-07-28): the real fix for the dead Create Account /
+   Sign In buttons. 100vh and 100dvh stay as the pre-existing fallback chain
+   (oldest browsers get 100vh, everything else gets 100dvh), but --app-vvh
+   (set live by viewportKeyboard.js from window.visualViewport.height, the
+   one number that actually tracks the on-screen keyboard) wins whenever
+   it's available, which is every real phone this app runs on. Without this,
+   the card centers against the FULL un-shrunk screen height even while a
+   keyboard covers the bottom third of it, pushing the submit button behind
+   the keyboard with no way to scroll to it; see viewportKeyboard.js for the
+   full root-cause writeup.
+     max-height (matching the same --app-vvh number) plus overflow-y: auto
+   are the second half of the fix, for the two TALLEST auth screens (reset,
+   with 3 fields, and the recovery-PIN vault reveal, with its caution box):
+   min-height alone stops the card from centering against a too-tall box,
+   but a card whose OWN content is taller than the visible area still needs
+   somewhere to scroll TO once the keyboard is up; capping the height and
+   letting THIS box scroll internally (rather than depending on a distant
+   ancestor that never runs short of room since it never resizes for the
+   keyboard) is what actually gets a real thumb to the button in that case.
+   `align-items: safe center` (supported in every current browser) keeps
+   that scroll reachable all the way to the card's own top even while it is
+   still centered for the common case where everything fits with room to
+   spare, avoiding the classic "centered flexbox eats the scroll-to-the-
+   top" trap. */
 .auth-screen {
   min-height: 100vh;
   min-height: 100dvh;
+  min-height: var(--app-vvh, 100dvh);
+  max-height: 100vh;
+  max-height: 100dvh;
+  max-height: var(--app-vvh, 100dvh);
+  overflow-y: auto;
   display: flex;
   align-items: center;
+  align-items: safe center;
   justify-content: center;
   padding: var(--sp-4);
 }

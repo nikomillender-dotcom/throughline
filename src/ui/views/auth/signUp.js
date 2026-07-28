@@ -12,6 +12,7 @@
 import { COPY } from "../../copy.js";
 import { escapeHtml, showFieldError } from "../../dom.js";
 import { mountPinVault } from "../../components/pinVault.js";
+import { SIGNUP_PREFILL_USERNAME_KEY } from "../../constants.js";
 
 function errorMessageFor(code) {
   if (code === "username-taken") return COPY.authUsernameTaken;
@@ -89,7 +90,7 @@ export async function mount(main, ctx) {
           showFieldError(errorEl, errorMessageFor(result.code), usernameEl);
           return;
         }
-        renderBeat2(result.recoveryPin);
+        renderBeat2(result.recoveryPin, username);
       } finally {
         submitBtn.disabled = false;
       }
@@ -98,7 +99,7 @@ export async function mount(main, ctx) {
     main.querySelector("#su-username").focus();
   }
 
-  function renderBeat2(recoveryPin) {
+  function renderBeat2(recoveryPin, username) {
     main.innerHTML = `<div class="auth-screen"><div class="auth-card auth-card--vault" id="vault-wrap"></div></div>`;
     const wrap = main.querySelector("#vault-wrap");
     mountPinVault(wrap, {
@@ -117,6 +118,14 @@ export async function mount(main, ctx) {
         // returning user gets in every other time.
         if (ctx.completeSignup) await ctx.completeSignup();
         await ctx.authStore.signOut();
+        // Friction smoothing (Niko: "a bit difficult to create an account
+        // and then sign in"): hand the just-chosen username to the sign-in
+        // screen through sessionStorage so it can prefill it and jump
+        // straight to the password field, the one thing left to actually
+        // re-type. Best-effort: a private-browsing tab that blocks
+        // sessionStorage should never take down account creation over a
+        // pure convenience feature, so this is wrapped defensively.
+        try { sessionStorage.setItem(SIGNUP_PREFILL_USERNAME_KEY, username); } catch { /* convenience only, never fatal */ }
         ctx.announce(COPY.signUpConfirmBanner);
         ctx.navigate("#/signin?created=1");
       },

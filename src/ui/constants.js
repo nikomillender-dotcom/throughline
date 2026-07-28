@@ -4,6 +4,20 @@
 export const APP_NAME = "Throughline";
 export const APP_TAGLINE = "The next single thing, every time.";
 
+// v3 phone-auth-fix (2026-07-28), friction smoothing: Niko's own words were
+// "a bit difficult to create an account and then sign in." signUp.js writes
+// the just-chosen username here, right before the sign-out + navigate to
+// #/signin?created=1 the vault's continue button already does; signIn.js
+// reads it once, prefills the username field, focuses straight to password,
+// and clears the key so it can never leak into a LATER, unrelated sign-in
+// visit. sessionStorage (not localStorage) on purpose: it dies with the tab,
+// so it can never survive to a different device or a much later session,
+// matching "no email collection, no persistence beyond the one handoff"
+// spirit of the rest of this contract. One constant, shared by both files,
+// so the key string can never quietly drift between the writer and the
+// reader (the exact class of bug a magic string typo would cause).
+export const SIGNUP_PREFILL_USERNAME_KEY = "throughline:v3:justSignedUpUsername";
+
 export const PRONG_META = {
   community: { label: "Community", color: "#B67A00", icon: "prong-community" },
   school: { label: "School", color: "#1D6A8C", icon: "prong-school" },

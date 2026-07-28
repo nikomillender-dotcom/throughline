@@ -44,11 +44,30 @@
 // desktop shell ruling). Same rule as always: an unbumped CACHE_NAME would
 // leave anyone with a previously-installed service worker stuck on the OLD
 // centered-720px shell forever, never seeing the new layout at all.
-// CACHE_NAME bumps to v8. skipWaiting/clients.claim below are UNCHANGED
-// (still install() -> skipWaiting(), still activate() -> clients.claim()
-// after deleting every cache key that is not this one), so the upgrade
-// still takes effect on the very next load, no lingering old tab needed.
-const CACHE_NAME = "throughline-shell-v8";
+// CACHE_NAME bumps to v8.
+//
+// v3 phone-auth-fix round (Edelgard, 2026-07-28): the EMERGENCY round, dead
+// Create Account / Sign In buttons on real phones (root cause: the auth
+// screens centered themselves against the full un-shrunk screen height
+// while a real on-screen keyboard covered the bottom third of it, with no
+// scroll room to reach the button; see viewportKeyboard.js and
+// components.css's .auth-screen comment for the full story). ONE new file
+// this round (src/ui/viewportKeyboard.js), plus real content changes inside
+// FIVE already-precached ones (index.html: the interactive-widget viewport
+// meta hint; app.js: wires the fix in and stops the auth heading from
+// stealing focus back from a view's own deliberate focus choice;
+// components.css: the actual keyboard-aware CSS fix plus the
+// input[type="password"] styling regression fix; constants.js and the two
+// auth views: the username-prefill friction smoothing). Same rule as every
+// prior round: an unbumped CACHE_NAME would leave anyone with a previously-
+// installed service worker stuck on the OLD, still-broken auth shell,
+// exactly the class of bug this whole round exists to kill. CACHE_NAME
+// bumps to v9. skipWaiting/clients.claim below are UNCHANGED (still
+// install() -> skipWaiting(), still activate() -> clients.claim() after
+// deleting every cache key that is not this one), so the upgrade still
+// takes effect on the very next load, no lingering old tab needed (proven
+// live this round: verify_v3_stale_sw_upgrade.js walks that exact path).
+const CACHE_NAME = "throughline-shell-v9";
 
 const SHELL_FILES = [
   "./",
@@ -61,6 +80,7 @@ const SHELL_FILES = [
   "./src/styles/components.css",
   "./src/styles/screens.css",
   "./src/ui/constants.js",
+  "./src/ui/viewportKeyboard.js",
   "./src/ui/copy.js",
   "./src/ui/dom.js",
   "./src/ui/partnerLabel.js",

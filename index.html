@@ -2,7 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- interactive-widget=resizes-content (v3 phone-auth-fix, 2026-07-28): tells
+     supporting browsers (mainly Chromium phones today) to shrink the real
+     layout viewport, not just the invisible "visual" one, when the on-screen
+     keyboard opens, so 100vh/100dvh-based screens (the auth cards) resize
+     WITH the keyboard instead of staying full-height and hiding content
+     behind it. Belt-and-suspenders with src/ui/viewportKeyboard.js, which
+     covers every browser (Safari included) via the older, universally
+     supported visualViewport API; this meta tag is a free extra signal on
+     top, never a replacement for it. -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Throughline</title>
 <meta name="description" content="The next single thing, every time.">
 

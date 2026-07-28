@@ -237,7 +237,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const cacheKeys = await page.evaluate(() => caches.keys());
   // v3 desktop-stretch round: bumped again to v8 (real content changes
   // inside already-precached files; see sw.js's own header for the full list).
-  assert(cacheKeys.includes("throughline-shell-v8"), `sw.js: CACHE_NAME is throughline-shell-v8 (got ${JSON.stringify(cacheKeys)})`);
+  assert(cacheKeys.includes("throughline-shell-v9"), `sw.js: CACHE_NAME is throughline-shell-v9 (got ${JSON.stringify(cacheKeys)})`);
 
   assert(pageErrors.length === 0, `no console/page errors across the whole flow (got: ${JSON.stringify(pageErrors)})`);
 

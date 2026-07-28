@@ -72,6 +72,7 @@ async function main() {
   // on #/signin with a confirmation; sign back in for real.
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   await page.waitForSelector("#signin-form");
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", resizeUser);
   await page.type("#si-password", resizePass);
   await page.click("#signin-submit");

@@ -54,6 +54,7 @@ async function bootSignedIn(page, base, usernamePrefix = "legacy") {
   await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   await page.waitForSelector("#signin-form");
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pass);
   await page.evaluate(() => document.getElementById("signin-submit")?.click());

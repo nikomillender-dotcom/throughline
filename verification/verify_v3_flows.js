@@ -88,6 +88,7 @@ async function clickClear(page, selector) {
   await page.waitForSelector("#signin-form");
   const confirmText = await page.$eval(".auth-confirm", (el) => el.textContent).catch(() => null);
   assert(confirmText === "Your account has been created. Sign in now.", `visible sign-in confirmation banner after account creation (got "${confirmText}")`);
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");
@@ -210,6 +211,7 @@ async function clickClear(page, selector) {
   // through it (which also refreshes the reference-snapshot baseline) so
   // the NEXT sign-in's duplicate check below is comparing against a CURRENT
   // baseline, not a stale signup-time one.
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");
@@ -238,6 +240,7 @@ async function clickClear(page, selector) {
   await page.waitForSelector("#sign-out-btn");
   await clickClear(page, "#sign-out-btn");
   await page.waitForFunction(() => location.hash === "#/signin", { timeout: 5000 });
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");
@@ -308,6 +311,7 @@ async function clickClear(page, selector) {
 
   await page.goto(`${BASE}/index.html`, { waitUntil: "networkidle0" });
   await page.waitForSelector("#si-username");
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await page.type("#si-password", pw);
   await clickClear(page, "#signin-submit");
@@ -354,6 +358,8 @@ async function clickClear(page, selector) {
   await clickClear(page, "#reset-submit");
   await page.waitForFunction(() => location.hash === "#/signin", { timeout: 5000 });
   assert(true, "a correct, hyphenated recovery PIN resets the password and returns to sign-in");
+
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
 
   await page.type("#si-username", uname);
   await page.type("#si-password", "brandnewpassword123");

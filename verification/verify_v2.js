@@ -483,11 +483,11 @@ async function testOfflineInstall(browser) {
   // anchored desktop shell ruling). Keeping this suite's literal current
   // rather than re-litigating the supersession every run (same pattern as
   // every prior bump before it, v4 through v7).
-  check("CACHE_NAME is bumped to throughline-shell-v8", swInfo.cacheNames.includes("throughline-shell-v8"));
+  check("CACHE_NAME is bumped to throughline-shell-v9", swInfo.cacheNames.includes("throughline-shell-v9"));
   check("the stale v7 cache is not lingering", !swInfo.cacheNames.includes("throughline-shell-v7"));
 
   const cachedFiles = await page.evaluate(async () => {
-    const cache = await caches.open("throughline-shell-v8");
+    const cache = await caches.open("throughline-shell-v9");
     const keys = await cache.keys();
     return keys.map((k) => new URL(k.url).pathname);
   });

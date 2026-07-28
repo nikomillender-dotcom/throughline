@@ -56,6 +56,7 @@ function assert(cond, msg) {
   await page.evaluate(() => document.getElementById("pin-continue-btn")?.click());
   await page.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   await page.waitForSelector("#signin-form");
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", smoke21User);
   await page.type("#si-password", smoke21Pass);
   await page.evaluate(() => document.getElementById("signin-submit")?.click());

@@ -13,6 +13,7 @@
 import { COPY } from "../../copy.js";
 import { escapeHtml, showFieldError } from "../../dom.js";
 import { detectMigrationCandidates, readReferenceSnapshot, saveReferenceSnapshot } from "../../../store/migrationMock.js";
+import { SIGNUP_PREFILL_USERNAME_KEY } from "../../constants.js";
 
 function errorMessageFor(code) {
   if (code === "invalid-credentials") return COPY.authInvalidCredentials;
@@ -154,5 +155,25 @@ export async function mount(main, ctx, params, { query } = {}) {
     ctx.navigate("#/migration-review");
   }
 
-  main.querySelector("#si-username").focus();
+  // Friction smoothing (v3 phone-auth-fix, 2026-07-28; Niko's own words:
+  // "a bit difficult to create an account and then sign in"): if signUp.js
+  // just handed off the username it created (sessionStorage, read once and
+  // immediately cleared so it can never prefill a LATER, unrelated visit to
+  // this screen), prefill it here and send focus straight to the password
+  // field instead, the one thing genuinely left to type. Any other arrival
+  // at sign-in (a returning visit, a bookmark, an expired session) finds
+  // nothing to read and falls back to the original behavior, focus on
+  // username. Wrapped defensively: a private-browsing tab that blocks
+  // sessionStorage should never break sign-in over a pure convenience.
+  let prefillUsername = null;
+  try {
+    prefillUsername = sessionStorage.getItem(SIGNUP_PREFILL_USERNAME_KEY);
+    if (prefillUsername) sessionStorage.removeItem(SIGNUP_PREFILL_USERNAME_KEY);
+  } catch { /* convenience only, never fatal */ }
+  if (prefillUsername) {
+    main.querySelector("#si-username").value = prefillUsername;
+    main.querySelector("#si-password").focus();
+  } else {
+    main.querySelector("#si-username").focus();
+  }
 }

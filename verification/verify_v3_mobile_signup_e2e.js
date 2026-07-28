@@ -21,6 +21,23 @@
 // sign-in -> sign in with the just-created account), matching Niko's UX
 // ruling, and (3) proves the same flow still works at desktop width.
 //
+// HARNESS-GAP NOTE (v3 phone-auth-fix round, 2026-07-28): this suite's own
+// shrinkForKeyboardAndFill() simulates the on-screen keyboard by calling
+// page.setViewport() with a shorter height. That genuinely resizes the CSS
+// layout viewport (window.innerHeight, vh, dvh), which is NOT how a real
+// phone's default keyboard behavior works (real phones only shrink
+// window.visualViewport by default; the layout viewport stays put). This
+// suite stayed green (19/19) through TWO real dead-button reports because
+// its own keyboard simulation accidentally matched the FIXED behavior the
+// whole time, papering over the real bug. See
+// verify_v3_phone_auth_real_tap.js for the suite that reproduces this
+// bug class correctly (visualViewport-only simulation) and
+// verify_v3_stale_sw_upgrade.js for the service-worker upgrade path this
+// round also ruled out as a contributing cause. This suite's own tests
+// still have value (the silent-validation-gate regression is real and
+// distinct); it just is not, and never was, sufficient on its own for
+// keyboard/viewport bugs.
+//
 // Run: node verification/verify_v3_mobile_signup_e2e.js
 const puppeteer = require("puppeteer-core");
 const { KnownDevices } = require("puppeteer-core");
@@ -207,6 +224,7 @@ async function main() {
 
   // Sign in with the just-created account, real touch taps, still mobile.
   await rawTap(page, "#si-username");
+  await page.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await page.type("#si-username", uname);
   await rawTap(page, "#si-password");
   await page.type("#si-password", pass);
@@ -251,6 +269,7 @@ async function main() {
   await desktopPage.waitForFunction(() => location.hash.startsWith("#/signin"), { timeout: 5000 });
   const desktopConfirmText = await desktopPage.$eval(".auth-confirm", (el) => el.textContent).catch(() => null);
   assert(desktopConfirmText === "Your account has been created. Sign in now.", `desktop path: same confirmation banner shows (got "${desktopConfirmText}")`);
+  await desktopPage.evaluate(() => { document.getElementById("si-username").value = ""; }); // v3 phone-auth-fix: clear a possible prefill first, page.type() appends, it never replaces
   await desktopPage.type("#si-username", duname);
   await desktopPage.type("#si-password", dpass);
   await desktopPage.click("#signin-submit");
