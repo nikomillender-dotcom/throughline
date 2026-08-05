@@ -54,6 +54,19 @@
 //   Ruling 6: auth screens (sign in / sign up / reset / the recovery-PIN
 //       vault reveal) and onboarding keep the ORIGINAL centered-card look.
 //
+// v3 ARCHIVE-CAP round (Edelgard, 2026-08-05): Niko-approved taste call N1,
+// flagged in the desktop-stretch report above. Ruling 1/2 let Archive's
+// list rows stretch across the WHOLE wide shell (Archive shares the
+// :has(> .filter-row) exemption with the search/filter chips above it,
+// since those DO need the full width), but a populated row's own
+// justify-content: space-between then stranded its little info button
+// almost 1200px from the title, reading as broken rather than spacious.
+// Fixed with a cap on the ROW itself (--log-row-max-width, 860px, inside
+// Niko's approved 720 to 900px range), left-anchored, not the shell or the
+// filter chrome above it. The check below seeds one real archived entry
+// (a blank Archive has no .log-row to measure) and reads the SAME real
+// geometry discipline as every other check in this file.
+//
 // Every check below reads real geometry/computed style/text content, not
 // class names or display-mode alone, the same discipline the D1-D4 checks
 // already established (a bare `display` readout stays green on plenty of
@@ -75,6 +88,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const SHELL_MAX_WIDTH = 1700;
 const SHELL_LEFT_GUTTER = 48;
 const ASIDE_WIDTH = 320;
+const LOG_ROW_MAX_WIDTH = 860; // mirrors tokens.css's --log-row-max-width (N1 fix)
 
 const results = [];
 const errors = [];
@@ -260,6 +274,47 @@ async function main() {
   await page.evaluate(() => { location.hash = "#/log"; });
   await wait(350);
   assertShellGeometry("Archive", await readShellGeometry(page));
+
+  // ---- N1 fix (v3 archive-cap round): a blank Archive has no .log-row to
+  // measure, so seed one real logged activity first, the same "Log an
+  // activity" flow a real user takes. ----
+  await page.evaluate(() => { location.hash = "#/activity/new"; });
+  await wait(300);
+  await page.waitForSelector("#act-form");
+  await page.type("#act-title", "Archive Cap Sweep Activity");
+  await page.evaluate(() => document.querySelector("#act-form button[type=submit]")?.click());
+  await page.waitForFunction(() => location.hash === "#/log", { timeout: 5000 });
+  await wait(350);
+  const logRowGeom = await page.evaluate(() => {
+    const row = document.querySelector(".log-row");
+    const filterRow = document.querySelector(".filter-row");
+    const shell = document.querySelector(".app-shell");
+    if (!row || !filterRow || !shell) return null;
+    const rowRect = row.getBoundingClientRect();
+    const filterRect = filterRow.getBoundingClientRect();
+    const shellRect = shell.getBoundingClientRect();
+    return {
+      rowWidth: rowRect.width,
+      rowLeft: rowRect.left,
+      shellContentLeft: shellRect.left + (parseFloat(getComputedStyle(shell).paddingLeft) || 0),
+      filterWidth: filterRect.width,
+    };
+  });
+  check("Archive: a populated .log-row exists to measure (N1 fix)", !!logRowGeom);
+  if (logRowGeom) {
+    check(
+      `Archive: populated row is capped at the new readable max, not stretched to the full shell (N1 fix, <= ${LOG_ROW_MAX_WIDTH}px)`,
+      logRowGeom.rowWidth <= LOG_ROW_MAX_WIDTH + 2
+    );
+    check(
+      "Archive: the row stays left-anchored inside the wide shell, no centering introduced (N1 fix)",
+      Math.abs(logRowGeom.rowLeft - logRowGeom.shellContentLeft) <= 1
+    );
+    check(
+      "Archive: the filter chrome above the row is untouched, still full shell width (N1 fix scope check)",
+      logRowGeom.filterWidth > LOG_ROW_MAX_WIDTH
+    );
+  }
 
   await page.evaluate(() => { location.hash = "#/settings"; });
   await wait(350);

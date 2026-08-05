@@ -124,4 +124,17 @@
   --shell-left-gutter: var(--sp-12); /* 48px */
   --content-panel-width: 720px;
   --prose-max-width: 70ch;
+
+  /* v3 ARCHIVE-CAP (Niko-approved taste call N1, flagged in the desktop-
+     stretch round, fixed 2026-08-05): the desktop-stretch ruling let
+     Archive's list rows stretch across the WHOLE wide shell (they share
+     .filter-row's exemption with the search/filter chips above them), but
+     a populated row's own justify-content: space-between then stranded its
+     little info button nearly 1200px from the title, reading as broken
+     rather than spacious. This is the row's OWN cap, separate from
+     --content-panel-width (that one is for single-record forms/cards, this
+     one only for the Archive .log-row list item), picked at the wide end
+     of Niko's approved 720 to 900px range so the date/prong/status chips
+     still have room before the button without the gap looking dead. */
+  --log-row-max-width: 860px;
 }

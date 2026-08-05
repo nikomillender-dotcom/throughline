@@ -154,7 +154,7 @@ async function main() {
     await wait(300);
     await page.reload({ waitUntil: "networkidle0" });
     const sw4Keys = await page.evaluate(async () => await caches.keys());
-    assert(sw4Keys.includes("throughline-shell-v9"), `stage 4: fully settled onto the CURRENT service worker cache version (got ${JSON.stringify(sw4Keys)})`);
+    assert(sw4Keys.includes("throughline-shell-v10"), `stage 4: fully settled onto the CURRENT service worker cache version (got ${JSON.stringify(sw4Keys)})`);
     await page.waitForFunction(() => location.hash === "#/signin", { timeout: 8000 }).catch(() => {});
     await rawTap(page, 'a[href="#/signup"]');
     assert(await fullSignupCycle(page), "stage 4 (fully settled, matches a genuinely fresh load): real-tap signup cycle completes");

@@ -67,7 +67,16 @@
 // deleting every cache key that is not this one), so the upgrade still
 // takes effect on the very next load, no lingering old tab needed (proven
 // live this round: verify_v3_stale_sw_upgrade.js walks that exact path).
-const CACHE_NAME = "throughline-shell-v9";
+//
+// v3 archive-cap round (Edelgard, 2026-08-05): one Niko-approved taste-flag
+// fix (N1), real content changes inside TWO already-precached files
+// (tokens.css: the new --log-row-max-width token; screens.css: the desktop-
+// only .log-row cap that uses it). Same rule as always: an unbumped
+// CACHE_NAME would leave anyone with a previously-installed service worker
+// stuck on the OLD Archive layout, where a populated row's action button
+// still strands itself out at the shell's far right edge. CACHE_NAME bumps
+// to v10.
+const CACHE_NAME = "throughline-shell-v10";
 
 const SHELL_FILES = [
   "./",

@@ -460,6 +460,25 @@ a.partner-row { text-decoration: none; display: block; }
 .today-grid { display: block; }
 @media (min-width: 960px) {
   .today-grid { display: grid; grid-template-columns: 1fr var(--list-rail-width); gap: var(--sp-6); align-items: start; }
+
+  /* N1 fix (v3 archive-cap round, Niko-approved taste call from the
+     desktop-stretch report): Archive is the one list screen that renders
+     its rows straight into the wide, uncapped #app-main (it shares the
+     :has(> .filter-row) exemption in base.css with the search/filter chips
+     above it, since those DO need the full width). Without this, a
+     populated .log-row (display:flex; justify-content:space-between; see
+     the base rule above) stretches to the shell's own ~1450px+ width, and
+     space-between shoves the row's little info button all the way out to
+     that far edge, nearly 1200px from the title it belongs to. This caps
+     only the ROW, not the filter chrome above it (still full width, on
+     purpose) and not the wide shell around it: no margin-left is set, so
+     the row just stops growing past a readable width and stays flush
+     against the shell's own left edge like everything else in this
+     left-anchored layout, which is what pulls the button back in next to
+     its own row content. Desktop-only on purpose (this same media query
+     Ruling item 4 already uses), belt-and-suspenders with phone's own
+     narrow viewport already making it a no-op there. */
+  .log-row { max-width: var(--log-row-max-width); }
 }
 .today-grid__aside { display: flex; flex-direction: column; gap: var(--sp-3); }
 .ctxbox {
