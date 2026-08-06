@@ -64,9 +64,24 @@
 // exactly the class of bug this whole round exists to kill. CACHE_NAME
 // bumps to v9. skipWaiting/clients.claim below are UNCHANGED (still
 // install() -> skipWaiting(), still activate() -> clients.claim() after
-// deleting every cache key that is not this one), so the upgrade still
-// takes effect on the very next load, no lingering old tab needed (proven
-// live this round: verify_v3_stale_sw_upgrade.js walks that exact path).
+// deleting every cache key that is not this one).
+//
+// CORRECTION (M6a, Frederick's v3 replacement gate, must-fix round): the
+// paragraph above used to end by claiming "the upgrade still takes effect
+// on the very next load, no lingering old tab needed." That was wrong, and
+// it is the kind of wrong a note is not allowed to be: Frederick reproduced
+// it live, twice, on the real production lineage. Cache-first means the
+// FIRST load after a deploy is answered from whichever cache is already
+// open when that navigation's fetch event fires, which is still the
+// OUTGOING shell (the new worker is only mid-install/activate at that exact
+// moment). The new shell does not actually appear until the LOAD AFTER
+// that one. skipWaiting plus clients.claim buys "no need to close every
+// tab"; it does not buy "the very next load." See app.js's
+// registerServiceWorker() for the real fix this round (M6b): a one-shot
+// automatic reload the moment a newer worker claims an already-open page,
+// so a navigator on a home-screen PWA (who has no manual "reload" gesture
+// to reach for) never has to sit on a stale shell waiting for a load that
+// was never going to happen on its own.
 //
 // v3 archive-cap round (Edelgard, 2026-08-05): one Niko-approved taste-flag
 // fix (N1), real content changes inside TWO already-precached files
@@ -76,7 +91,22 @@
 // stuck on the OLD Archive layout, where a populated row's action button
 // still strands itself out at the shell's far right edge. CACHE_NAME bumps
 // to v10.
-const CACHE_NAME = "throughline-shell-v10";
+//
+// v3 must-fix round (Edelgard, 2026-08-05, Frederick's replacement gate M1
+// through M7): no new files, but real content changes inside SIX already-
+// precached ones (copy.js: the honest local-mode account copy, the
+// recovery-PIN truth, the sign-in reassurance line, the shared-device
+// disclosure; account.js: the same honest copy wired in, plus hiding the
+// dead "Sign out of all devices" button in mock mode; pinVault.js: the same
+// recovery-PIN truth in the downloaded file text; signIn.js: the local-data
+// reassurance line; app.js: the completeSignup() userName guard and the
+// one-shot upgrade reload this file's own corrected note above now points
+// to). An unbumped CACHE_NAME would leave anyone with a previously-installed
+// service worker reading the FALSE "everything is encrypted" claim and the
+// FALSE "Niko can reset your account" promise indefinitely, which is
+// precisely the harm this whole round exists to stop. CACHE_NAME bumps to
+// v11.
+const CACHE_NAME = "throughline-shell-v11";
 
 const SHELL_FILES = [
   "./",

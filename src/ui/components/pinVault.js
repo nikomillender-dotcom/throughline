@@ -9,7 +9,14 @@ import { escapeHtml } from "../dom.js";
 import { icons } from "./icons.js";
 
 function downloadPinFile(pin) {
-  const contents = `Throughline recovery PIN\n\n${pin}\n\nKeep this somewhere safe (a password manager is best). If you ever forget your password, this PIN lets you reset it yourself. If you ever lose this too, Niko can reset your account for you. Your data is never lost.\n`;
+  // M3 fix (Frederick's v3 replacement gate, must-fix round): the file the
+  // user actually downloads and keeps used to carry the same false promise
+  // as copy.js's pinVaultBody ("Niko can reset your account for you"). There
+  // is no server and no account record to reset; the true, still-reassuring
+  // fact is that a backup gets the DATA back even if the account cannot be.
+  // Kept word-for-word consistent with copy.js's pinVaultBody fix so a user
+  // reading both never sees two different stories about the same promise.
+  const contents = `Throughline recovery PIN\n\n${pin}\n\nKeep this somewhere safe (a password manager is best). If you ever forget your password, this PIN lets you reset it yourself. If you ever lose this too, the account itself cannot be recovered, but a backup can get your data back. Export one from Settings so that door stays open.\n`;
   const blob = new Blob([contents], { type: "text/plain" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");

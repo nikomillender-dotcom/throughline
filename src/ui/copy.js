@@ -124,6 +124,15 @@ export const COPY = {
   rankExplainerShortHeading: "The short version",
   rankExplainerShortBody: "Log your interactions, keep a rhythm that fits each person, and the ranks take care of themselves. Throughline will never make you feel behind for respecting a slower relationship's pace.",
 
+  // M4 fix (Frederick's v3 replacement gate, must-fix round): an upgrading
+  // v2 user's very first sight of v3 is this sign-in wall, for an account
+  // they have never had, with zero acknowledgment their season of real
+  // partner contacts is still sitting on the device. This line is the fix:
+  // shown above the heading whenever the composition root's own detector
+  // (app.js, never a view file reading storage directly) finds real,
+  // non-empty local data waiting for an account to unlock it.
+  signInLocalDataReassurance: "Your partners and history are still saved on this device. Create an account to unlock them. Nothing is deleted.",
+
   // ---- v3 (frontend-spec-v3.md section 10): auth ----
   signInHeading: "Sign in to your account.",
   signInUsernameLabel: "Username",
@@ -155,7 +164,15 @@ export const COPY = {
 
   pinVaultEyebrow: "Save this before you go on",
   pinVaultHeading: "Your recovery PIN",
-  pinVaultBody: "If you ever forget your password, this PIN lets you reset it yourself in seconds. Save it in your password manager, or copy it somewhere safe. And do not worry: if you ever lose both your password and this PIN, you will not be locked out. Niko can reset your account for you, and your data is never lost.",
+  // M3 fix (Frederick's v3 replacement gate, must-fix round): this used to
+  // promise "Niko can reset your account for you," which is not true. There
+  // is no server and no account record anyone but this one browser can
+  // reach; if the password and this PIN are both lost, the account itself
+  // has no door left. What IS true, and still reassuring, is that a backup
+  // brings the actual data back even then, so that is the promise this line
+  // makes now instead. Same fix, same reason, in pinVault.js's downloaded
+  // file text below (DEVIATIONS.md logs both).
+  pinVaultBody: "If you ever forget your password, this PIN lets you reset it yourself in seconds. Save it in your password manager, or copy it somewhere safe. If you ever lose both your password and this PIN, we can get your data back from a backup, but the account itself cannot be recovered.",
   pinVaultCopy: "Copy",
   pinVaultCopied: "Copied to clipboard.",
   pinVaultCopyFailed: "Could not copy automatically. Select and copy the PIN yourself.",
@@ -187,9 +204,30 @@ export const COPY = {
   accountSyncPaneHeading: "Sync",
   accountThisDevice: "This device",
   accountOtherDevices: "Your other devices",
+  // M2 fix (Frederick's v3 replacement gate, must-fix round): this used to be
+  // a hardcoded line in account.js itself, not even in this copy deck, and it
+  // said the word "mock" out loud to a real user ("This mock cannot show
+  // other devices..."). Replaced with the honest, plain fact for the build
+  // that actually ships: one device, no other-device list to show yet.
+  accountOtherDevicesNote: "Throughline is on this device only right now.",
   accountSignOutAllDevices: "Sign out of all devices",
   accountSignOutAllConfirm: "This signs out every device using this account, including this one. Continue?",
-  accountDataProtection: "Everything is encrypted where it is stored, and you can always get back in: reset with your PIN, or ask Niko. Your data is never lost. Throughline never holds student information.",
+  // M1 fix (BLOCKER, Frederick's v3 replacement gate): this used to say
+  // "Everything is encrypted where it is stored," which is false in LOCAL
+  // mode, the only mode that ships. Nothing is encrypted at rest today; it
+  // just lives in this browser's own storage. Rewritten to say exactly that,
+  // so a navigator knows how careful to actually be with the device, plus
+  // the same "ask Niko" reset promise M3 already had to correct for the same
+  // reason (there is no account record anyone but this browser can reach).
+  accountDataProtection: "Your data is stored on this device only, in your browser, and it never leaves it. It is not encrypted, so lock your phone and keep a backup. Throughline never holds student information.",
+  // M7 fix (Manager decision: v3 ships as the honest local notebook this
+  // round, real per-account isolation rides behind): the sign-in screen has
+  // a password, a recovery PIN, and a save-gate, and it is easy to read that
+  // as a real lock. It is not. Every account on this device reads the same
+  // one shared pile of partner data (no isolation between accounts yet), so
+  // this line says so plainly, right next to the data-protection line above,
+  // in the same copy pass that fixed it.
+  accountSharedDeviceNote: "The sign-in keeps things tidy on a shared device. It is not a real lock: anyone who can open this browser can make a new account and see this data. Keep your phone locked.",
   signOutThisDevice: "Sign out",
 
   // ---- v3: the tinder-style migration match review ----

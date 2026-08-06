@@ -79,6 +79,29 @@ const SETTINGS_PAGES = {
 
 const AUTH_ROUTES = { signin: signInView, signup: signUpView, reset: resetView };
 
+// M4 fix (Frederick's v3 replacement gate, must-fix round): an upgrading v2
+// user's first sight of v3 is the sign-in wall, with zero acknowledgment
+// their real partner data is still sitting on this device. This detector is
+// the composition root's own one-time check of that fact, read ONCE here
+// (never from a view file, which would break the write-gate discipline
+// every screen already follows) and handed down through ctx as a plain
+// boolean so signIn.js only ever reads ctx, never localStorage. Matches the
+// SAME storage key LocalStorageDataStore itself writes to (STORAGE_KEY,
+// "throughline:v1:store", named for the v1 era but unchanged in spelling
+// through every later schema bump since); non-empty contacts is treated as
+// "yes, there is real work here," regardless of which schemaVersion it is
+// currently stamped at.
+function detectPreexistingLocalData() {
+  try {
+    const raw = localStorage.getItem("throughline:v1:store");
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed.contacts) && parsed.contacts.length > 0;
+  } catch {
+    return false; // malformed or inaccessible storage reads as "nothing to reassure about," never a crash
+  }
+}
+
 // v3 phone-auth-fix: start tracking the real, keyboard-aware visible height
 // as early as the module can run, well before boot() renders the first
 // screen a signed-out visitor sees (the sign-in card). See
@@ -114,6 +137,11 @@ const ctx = {
   settings: null,
   session: null, // AccountInfo | null, kept current by authStore.subscribeAuth
   pendingMigration: null, // set by signIn.js right before navigating to #/migration-review
+  // M4: computed once, here, at composition-root construction time (not
+  // re-checked live). The sign-in wall a fresh page load renders is exactly
+  // the moment this needs to answer for, and it does not need to react to
+  // later in-session storage changes for that one screen to stay honest.
+  hasPreexistingLocalData: detectPreexistingLocalData(),
   suppressAutoRefresh: false,
   async withLocalMutation(fn) {
     ctx.suppressAutoRefresh = true;
@@ -164,7 +192,23 @@ const ctx = {
     // dropped from 27/27 to 26/27 the moment this line existed unwrapped).
     // Wrapping suppresses that auto-dispatch for the duration of the write,
     // the same way every other view's saveSettings call already does.
-    await ctx.withLocalMutation(() => store.saveSettings({ userName: truncate8(account.username) }));
+    // M5 fix (Frederick's v3 replacement gate, must-fix round, real data
+    // loss): this write used to be UNCONDITIONAL, which stomped a real,
+    // already-typed display name on every single account ever created on
+    // this device, not just a genuinely fresh one. Reproduced live:
+    // "Niko" (typed into Settings > Name back on v2) became "navigato" the
+    // moment an upgrading user created their v3 account, then "stranger" the
+    // next time, forever, because nothing ever stopped this line from firing
+    // again. repairPlaceholderUserName twelve lines below already gets this
+    // right (it only touches the literal "You" default); this guard gives
+    // completeSignup() the exact same care, checked here rather than baked
+    // into the write itself so the SELF-CAUGHT withLocalMutation wrapping
+    // below (still needed, still true, see the paragraph above) only ever
+    // runs when there is actually something safe to seed.
+    const currentUserName = (await store.getSettings()).userName;
+    if (!currentUserName || currentUserName === "You") {
+      await ctx.withLocalMutation(() => store.saveSettings({ userName: truncate8(account.username) }));
+    }
     // markSeeded is an ADDITIVE mock-only helper; see the matching guard
     // and comment in signIn.js's afterSuccessfulSignIn.
     if (typeof authStore.markSeeded !== "function") return;
@@ -630,7 +674,35 @@ function setupInstallPrompt() {
 }
 
 function registerServiceWorker() {
+  // M6 fix (Frederick's v3 replacement gate, must-fix round): sw.js is
+  // cache-first, which means the first load after a real deploy still shows
+  // the OUTGOING shell (see sw.js's own corrected header note for the full
+  // why). Left alone, a navigator on a home-screen PWA has no "reload"
+  // gesture to reach for, so this update sat one full launch behind forever
+  // unless someone happened to force-close and reopen the app twice. This
+  // listener closes that gap FROM HERE ON: once this exact build's own
+  // registerServiceWorker() has run (meaning THIS code, with this listener,
+  // is what is currently controlling the page), the day a NEWER worker
+  // claims this same open page, that is a sure sign the page in front of the
+  // user is already stale, so reload it, automatically, exactly once.
+  //
+  // hadController is what tells "a newer worker just took over FROM an
+  // older one" (reload, there is something stale to replace) apart from
+  // "this is this page's very first-ever install" (navigator.serviceWorker.
+  // controller starts null on a brand-new install, so its own activation
+  // later firing controllerchange must NOT reload a page that was never
+  // showing anything stale in the first place). The reloading flag is the
+  // one-shot guard: without it, a reload that itself re-registers and
+  // re-attaches this same listener, combined with any further worker
+  // activity, could in principle fire this callback again and loop.
   if ("serviceWorker" in navigator) {
+    let reloading = false;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (!hadController || reloading) return;
+      reloading = true;
+      window.location.reload();
+    });
     navigator.serviceWorker.register("./sw.js").catch((err) => {
       console.warn("Throughline: service worker registration failed.", err);
     });

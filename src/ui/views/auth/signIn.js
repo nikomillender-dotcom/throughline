@@ -29,6 +29,14 @@ export async function mount(main, ctx, params, { query } = {}) {
   // pattern resetSuccessToast already uses). Cleared via replaceState right
   // after render so a manual reload of this exact URL does not re-show it.
   const justCreated = query && query.created === "1";
+  // M4 fix (Frederick's v3 replacement gate, must-fix round): ctx.
+  // hasPreexistingLocalData is computed ONCE by the composition root
+  // (app.js), never read from storage here (that would break the same
+  // write-gate discipline every other screen already follows). When it is
+  // true, this device holds real partner data waiting behind the sign-in
+  // wall, and an upgrading user needs to hear that BEFORE they read a login
+  // screen for an account they have never had.
+  const showLocalDataReassurance = Boolean(ctx.hasPreexistingLocalData);
   main.innerHTML = `
     <div class="auth-screen">
       <div class="auth-card">
@@ -42,6 +50,7 @@ export async function mount(main, ctx, params, { query } = {}) {
           Throughline
         </div>
         ${justCreated ? `<p class="auth-confirm" role="status">${escapeHtml(COPY.signUpConfirmBanner)}</p>` : ""}
+        ${showLocalDataReassurance ? `<p class="auth-confirm" role="status">${escapeHtml(COPY.signInLocalDataReassurance)}</p>` : ""}
         <h1 class="auth-heading">${escapeHtml(COPY.signInHeading)}</h1>
         <form id="signin-form" novalidate>
           <div class="field">
@@ -66,6 +75,14 @@ export async function mount(main, ctx, params, { query } = {}) {
     // re-showing "account created" forever, and this must never add a
     // spurious back-button stop between sign-up and sign-in.
     history.replaceState(null, "", window.location.pathname + window.location.search + "#/signin");
+  }
+
+  // M4: the visible banner above is not enough on its own for a screen
+  // reader user landing here fresh (a boot-time mount has nothing else to
+  // draw attention to it); announce it through the app's one shared live
+  // region, same mechanism signUpConfirmBanner already uses.
+  if (showLocalDataReassurance) {
+    ctx.announce(COPY.signInLocalDataReassurance);
   }
 
   const form = main.querySelector("#signin-form");

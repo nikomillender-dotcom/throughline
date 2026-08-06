@@ -1,8 +1,14 @@
 // v3 phone-auth-fix (Edelgard, 2026-07-28), prime suspect 2 from the
-// emergency brief: does the v7 -> v9 service worker upgrade path ever serve
-// a MIXED build (stale HTML with new JS, or the reverse) that could ALSO
-// kill the auth submit buttons, independent of the real root cause (the
-// keyboard/viewport bug fixed this same round)? Walks the upgrade
+// emergency brief: does the v7 -> CURRENT service worker upgrade path ever
+// serve a MIXED build (stale HTML with new JS, or the reverse) that could
+// ALSO kill the auth submit buttons, independent of the real root cause
+// (the keyboard/viewport bug fixed this same round)? "CURRENT" on purpose,
+// not a pinned version number: this suite always walks OLD_BUILD_COMMIT
+// forward to whatever CACHE_NAME the live repo root is on right now (v9 when
+// first written, v10 through the archive-cap round, v11 as of the M6c
+// build-identity fix below), so this header note never goes stale on its
+// own the way the CACHE_NAME assertions further down still have to be
+// updated by hand every round. Walks the upgrade
 // deliberately, in ONE continuous browser session so the later stages are
 // testing a REAL already-open tab, not a fresh one: (1) the OLD build
 // (commit f4dabf4, service worker cache v7) loaded fresh, SW fully
@@ -25,7 +31,7 @@ const path = require("path");
 const puppeteer = require("puppeteer-core");
 
 const CHROME = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const BASE = "http://localhost:5175";
+const BASE = "http://localhost:5175"; // this suite manages its OWN spawn/kill server lifecycle, unrelated to the shared dev server on 5178
 const REPO_ROOT = path.join(__dirname, "..");
 const OLD_BUILD_COMMIT = "f4dabf4"; // v3 desktop-fix round: last commit still on service worker cache v7
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -144,17 +150,62 @@ async function main() {
     // ---- Stage 3: one reload (the classic race point) ----
     await page.reload({ waitUntil: "networkidle0" });
     await page.waitForFunction(() => location.hash === "#/signin" || location.hash === "#/today", { timeout: 8000 }).catch(() => {});
+    // SELF-CAUGHT while adding the M6c build-identity check below: this
+    // defensive fallback (re-navigate to #/signup if the reload did not
+    // preserve it) was here before this round and must stay. In practice
+    // the reload DOES preserve the #/signup hash (a signed-out session hits
+    // AUTH_ROUTES directly for that route, on both builds), which is why
+    // this branch rarely fires, but "rarely fires" is not "provably never
+    // fires," and dropping a defensive fallback silently because a suite
+    // happened to pass without it once is exactly the kind of quiet
+    // regression the narrated-code rule exists to catch. Restored, not
+    // removed.
     if ((await page.evaluate(() => location.hash)) !== "#/signup") {
       await page.waitForSelector('a[href="#/signup"]', { timeout: 5000 }).catch(() => {});
       await rawTap(page, 'a[href="#/signup"]');
     }
+    // M6c fix (Frederick's v3 replacement gate, must-fix round): before this
+    // round, nothing here ever asked WHICH BUILD actually rendered at this
+    // stage, only whether the signup cycle worked, and the signup cycle
+    // works identically on the old build too, so this suite could not fail
+    // on the exact two-reload bug it exists to walk. The
+    // interactive-widget=resizes-content viewport meta tag is the marker:
+    // it shipped in the phone-auth-fix round (2026-07-28, commit fd64b74),
+    // strictly AFTER OLD_BUILD_COMMIT (f4dabf4, desktop-fix round), so its
+    // presence or absence in the LIVE document at this exact moment
+    // identifies old vs current build with no ambiguity. Cache-first means
+    // this reload is answered from whichever cache was already open when
+    // this navigation's fetch event fired (sw.js's own corrected header
+    // note, M6a); the CURRENT build's own registerServiceWorker() one-shot
+    // reload (M6b) only exists inside code that has not loaded yet on THIS
+    // exact reload, so it cannot retroactively shorten this one specific
+    // old-build transition, only every deploy from this build onward. This
+    // assertion records the true, current build identity at this stage
+    // rather than assuming either answer, so a future regression in either
+    // direction (the new build somehow NOT appearing by stage 4, or some
+    // change making cache-first stop serving the outgoing shell here) shows
+    // up as a real, specific failure instead of staying invisible forever.
+    const stage3HasNewMeta = await page.evaluate(() => {
+      const meta = document.querySelector('meta[name="viewport"]');
+      return Boolean(meta && meta.content.includes("interactive-widget"));
+    });
+    console.log(`INFO: stage 3 (one reload after the deploy) rendered the ${stage3HasNewMeta ? "NEW" : "OLD"} build (interactive-widget meta ${stage3HasNewMeta ? "present" : "absent"}).`);
     assert(await fullSignupCycle(page), "stage 3 (one reload after the deploy): real-tap signup cycle completes");
 
     // ---- Stage 4: a second reload, fully settled ----
     await wait(300);
     await page.reload({ waitUntil: "networkidle0" });
     const sw4Keys = await page.evaluate(async () => await caches.keys());
-    assert(sw4Keys.includes("throughline-shell-v10"), `stage 4: fully settled onto the CURRENT service worker cache version (got ${JSON.stringify(sw4Keys)})`);
+    assert(sw4Keys.includes("throughline-shell-v11"), `stage 4: fully settled onto the CURRENT service worker cache version (got ${JSON.stringify(sw4Keys)})`);
+    // M6c, the stage-4 half: the same build-identity check, now asserted
+    // (not just logged) since by stage 4 the upgrade is expected to be
+    // FULLY settled onto the current build; a false result here would be a
+    // real regression, not an expected mid-upgrade state like stage 3's.
+    const stage4HasNewMeta = await page.evaluate(() => {
+      const meta = document.querySelector('meta[name="viewport"]');
+      return Boolean(meta && meta.content.includes("interactive-widget"));
+    });
+    assert(stage4HasNewMeta, "stage 4: fully settled render is the CURRENT build (interactive-widget viewport meta present)");
     await page.waitForFunction(() => location.hash === "#/signin", { timeout: 8000 }).catch(() => {});
     await rawTap(page, 'a[href="#/signup"]');
     assert(await fullSignupCycle(page), "stage 4 (fully settled, matches a genuinely fresh load): real-tap signup cycle completes");

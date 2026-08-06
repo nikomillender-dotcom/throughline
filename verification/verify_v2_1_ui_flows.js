@@ -235,9 +235,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, { timeout: 8000 }).catch(() => {});
   await wait(500);
   const cacheKeys = await page.evaluate(() => caches.keys());
-  // v3 archive-cap round: bumped again to v10 (real content changes inside
+  // v3 must-fix round: bumped again to v11 (real content changes inside
   // already-precached files; see sw.js's own header for the full list).
-  assert(cacheKeys.includes("throughline-shell-v10"), `sw.js: CACHE_NAME is throughline-shell-v10 (got ${JSON.stringify(cacheKeys)})`);
+  assert(cacheKeys.includes("throughline-shell-v11"), `sw.js: CACHE_NAME is throughline-shell-v11 (got ${JSON.stringify(cacheKeys)})`);
 
   assert(pageErrors.length === 0, `no console/page errors across the whole flow (got: ${JSON.stringify(pageErrors)})`);
 

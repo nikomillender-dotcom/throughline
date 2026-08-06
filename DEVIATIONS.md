@@ -247,3 +247,94 @@ record so DEVIATIONS.md stays the one place a reviewer checks first.
   HttpDataStore pattern (LOCAL AS DEFAULT, the seam is real and provable
   locally, the live-project swap is a config flip). Full reasoning in the
   integration report's seam-wiring section.
+
+---
+
+## 3.1 v3 must-fix round (Edelgard, 2026-08-05): forced copy changes, Frederick's replacement gate M1 through M7
+
+Every entry below is a forced change: Frederick's replacement gate over HEAD
+bf841a7 would not sign off on the replacement until each one landed, and
+Niko's replacement GO stands only with these fixes in. Simbo re-stamp is
+queued. None of these touch THL-CONTRACT-v3's frozen TypeScript block; all
+are UI copy strings in src/ui/copy.js and two component files.
+
+### M1 (BLOCKER): the false encryption claim
+
+Old string: "Everything is encrypted where it is stored, and you can always
+get back in: reset with your PIN, or ask Niko. Your data is never lost.
+Throughline never holds student information."
+
+New string: "Your data is stored on this device only, in your browser, and
+it never leaves it. It is not encrypted, so lock your phone and keep a
+backup. Throughline never holds student information."
+
+File: src/ui/copy.js:222 (COPY.accountDataProtection), rendered at
+src/ui/views/settings/account.js:64.
+
+Reason: forced, truthful description of the shipping LOCAL mode, Frederick
+replacement-gate M1, Niko's replacement GO, Simbo re-stamp queued.
+
+### M2: the hardcoded developer-mock line on the live Account pane
+
+Old string: "This mock cannot show other devices from a single browser; the
+real adapter lists them here." (was hardcoded directly in account.js, not
+part of the copy deck)
+
+New string: "Throughline is on this device only right now."
+
+File: src/ui/copy.js:212 (COPY.accountOtherDevicesNote), rendered at
+src/ui/views/settings/account.js:56.
+
+Reason: forced, truthful description of the shipping LOCAL mode, Frederick
+replacement-gate M2, Niko's replacement GO, Simbo re-stamp queued.
+
+### M3: the false "Niko can reset your account" promise, both places it shipped
+
+Old string (copy.js): "If you ever forget your password, this PIN lets you
+reset it yourself in seconds. Save it in your password manager, or copy it
+somewhere safe. And do not worry: if you ever lose both your password and
+this PIN, you will not be locked out. Niko can reset your account for you,
+and your data is never lost."
+
+New string (copy.js): "If you ever forget your password, this PIN lets you
+reset it yourself in seconds. Save it in your password manager, or copy it
+somewhere safe. If you ever lose both your password and this PIN, we can
+get your data back from a backup, but the account itself cannot be
+recovered."
+
+File: src/ui/copy.js:175 (COPY.pinVaultBody), rendered by
+src/ui/components/pinVault.js at the vault card.
+
+Old string (pinVault.js downloaded file text): "Keep this somewhere safe (a
+password manager is best). If you ever forget your password, this PIN lets
+you reset it yourself. If you ever lose this too, Niko can reset your
+account for you. Your data is never lost."
+
+New string (pinVault.js downloaded file text): "Keep this somewhere safe (a
+password manager is best). If you ever forget your password, this PIN lets
+you reset it yourself. If you ever lose this too, the account itself cannot
+be recovered, but a backup can get your data back. Export one from Settings
+so that door stays open."
+
+File: src/ui/components/pinVault.js:19 (downloadPinFile, the
+throughline-recovery-pin.txt a user actually downloads and keeps).
+
+Reason (both instances): forced, truthful description of the shipping LOCAL
+mode, Frederick replacement-gate M3, Niko's replacement GO, Simbo re-stamp
+queued.
+
+### M7: the shared-device disclosure sentence
+
+Old string: none, this is a new line, not a replacement.
+
+New string: "The sign-in keeps things tidy on a shared device. It is not a
+real lock: anyone who can open this browser can make a new account and see
+this data. Keep your phone locked."
+
+File: src/ui/copy.js:230 (COPY.accountSharedDeviceNote), rendered at
+src/ui/views/settings/account.js:65, in the same copy pass as M1.
+
+Reason: forced, truthful disclosure that the v3 account gate is not real
+per-account isolation, Frederick replacement-gate M7 (Manager decision: v3
+ships as the honest local notebook this round), Niko's replacement GO,
+Simbo re-stamp queued.
